@@ -1,0 +1,34 @@
+[package]
+name = "open-liars-dice"
+version = "0.1.0"
+edition = "2021"
+description = "Liar's dice with house rules, hosted by one player and played in the browser"
+
+# The library holds the whole game and also builds to WebAssembly for the solo demo.
+[lib]
+name = "liars"
+
+[dependencies]
+rand = { version = "0.9", default-features = false, features = ["std", "std_rng"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+axum = { version = "0.8", default-features = false, features = ["ws", "http1", "tokio"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+rand = { version = "0.9", features = ["thread_rng"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros"] }
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"
