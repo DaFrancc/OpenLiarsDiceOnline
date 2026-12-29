@@ -170,15 +170,22 @@ async fn main() {
         open_browser(&host_url);
     }
 
-    let page = |kind: &'static str, body: &'static [u8]| get(move || async move { asset(kind, body) });
+    let page = |kind: &'static str, body: &'static [u8]| get(move || async move { asset(kind, body, "no-cache") });
     let router = Router::new()
         .route("/", page("text/html; charset=utf-8", include_bytes!("../web/index.html")))
         .route("/style.css", page("text/css; charset=utf-8", include_bytes!("../web/style.css")))
         .route("/app.js", page("text/javascript; charset=utf-8", include_bytes!("../web/app.js")))
+        .route("/scene.js", page("text/javascript; charset=utf-8", include_bytes!("../web/scene.js")))
+        // The page asks for this by version, so browsers may keep it for good.
+        .route(
+            "/vendor/three.js",
+            get(|| async { asset("text/javascript; charset=utf-8", include_bytes!("../web/vendor/three.js"), "public, max-age=31536000, immutable") }),
+        )
         .route("/icon.svg", page("image/svg+xml", include_bytes!("../web/icon.svg")))
         .route("/fonts/caprasimo.woff2", page("font/woff2", include_bytes!("../web/fonts/caprasimo.woff2")))
         .route("/fonts/figtree.woff2", page("font/woff2", include_bytes!("../web/fonts/figtree.woff2")))
         .route("/ws", get(upgrade))
+        .layer(tower_http::compression::CompressionLayer::new())
         .with_state(app);
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     if let Err(e) = axum::serve(listener, service).await {
@@ -186,16 +193,16 @@ async fn main() {
     }
 }
 
-fn asset(kind: &'static str, body: &'static [u8]) -> Response {
+fn asset(kind: &'static str, body: &'static [u8], cache: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, kind),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, cache),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (header::REFERRER_POLICY, "no-referrer"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'self'; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+                "default-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
             ),
         ],
         body,

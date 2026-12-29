@@ -41,42 +41,63 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const FACES = ["one", "two", "three", "four", "five", "six"];
 const faceName = (f, n = 2) => FACES[f - 1] + (n === 1 ? "" : f === 6 ? "es" : "s");
 
+/* ---------- The 3D table, with the flat drawings as a fallback ---------- */
+let stage = null, pics = null;
+function use3d(on) {
+  if (on && !stage) {
+    try { stage = LiarsStage($("#stage"), place); pics = stage.pictures(); }
+    catch (e) { console.warn("No 3D here, using simple graphics:", e.message); stage = null; on = false; }
+  }
+  if (stage && !on) { stage.hide(); pics = null; }
+  if (stage && on) pics ||= stage.pictures();
+  root.toggleAttribute("data-gl", on);
+}
+const in3d = () => root.hasAttribute("data-gl");
+/** Fit the table to the free part of the window. Returns true if it had to change shape. */
+const fitTable = (el) => stage.layout(el.getBoundingClientRect(), root.dataset.layout === "desktop");
+/** Keep names, bids and your dice buttons over the things they belong to. */
+function place(at) {
+  const set = (e, x, y) => { e.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`; };
+  const box = $("#felt")?.getBoundingClientRect();
+  if (!box || !game()) return;
+  const placed = [], tags = [...document.querySelectorAll(".seat3")].filter((e) => at.seats[e.dataset.id]);
+  // From the middle outwards; where two would overlap, the outer one drops down over its own cup.
+  tags.sort((a, b) => Math.abs(at.seats[a.dataset.id].x - box.left - box.width / 2) - Math.abs(at.seats[b.dataset.id].x - box.left - box.width / 2));
+  for (const e of tags) {
+    const a = at.seats[e.dataset.id], w = (e._w ||= e.offsetWidth) / 2, t = (e._h ||= e.offsetHeight) / 2;
+    const x = Math.min(Math.max(a.x - box.left, w + 4), box.width - w - 4); let y = Math.max(a.y - box.top - t - 2, t);
+    for (const o of placed) if (Math.abs(o.x - x) < o.w + w && Math.abs(o.y - y) < o.t + t) y = o.y + o.t + t + 2;
+    placed.push({ x, y, w, t });
+    set(e, x, y);
+  }
+  set($("#centre"), at.centre.x - box.left, at.centre.y - box.top);
+  document.querySelectorAll(".touch").forEach((e) => {
+    const m = at.mine[e.dataset.i];
+    if (m) { set(e, m.x - box.left, m.y - box.top); e.style.width = e.style.height = m.size + "px"; }
+  });
+}
+const watchFelt = new ResizeObserver(() => { if (in3d() && screen === "game" && $("#felt") && fitTable($("#felt"))) drawGame(); });
+
 /* ---------- Pictures ---------- */
 const PIPS = { 1: [[50, 50]], 2: [[28, 28], [72, 72]], 3: [[26, 26], [50, 50], [74, 74]], 4: [[28, 28], [72, 28], [28, 72], [72, 72]],
   5: [[27, 27], [73, 27], [50, 50], [27, 73], [73, 73]], 6: [[28, 24], [72, 24], [28, 50], [72, 50], [28, 76], [72, 76]] };
 function dieArt(face, wild) {
-  if (!face) return `<svg viewBox="0 0 100 100"><rect x="3" y="7" width="94" height="92" rx="21" fill="#1c060d"/><rect x="3" y="2" width="94" height="91" rx="21" fill="#5a1b2a"/><path d="M50 22 71 47 50 72 29 47Z" fill="none" stroke="#a9505f" stroke-width="7"/></svg>`;
-  const pip = face === wild ? "#d42a2a" : "#2a0b14";
+  if (!face) return `<svg viewBox="0 0 100 100"><rect x="3" y="7" width="94" height="92" rx="21" fill="#0f0c08"/><rect x="3" y="2" width="94" height="91" rx="21" fill="#3f2f1e"/><path d="M50 22 71 47 50 72 29 47Z" fill="none" stroke="#a98a55" stroke-width="7"/></svg>`;
+  const pip = face === wild ? "#d42a2a" : "#1d150c";
   return `<svg viewBox="0 0 100 100"><rect x="3" y="7" width="94" height="92" rx="21" fill="#cfae7c"/><rect x="3" y="2" width="94" height="91" rx="21" fill="#fff3da"/>${
     PIPS[face].map(([x, y]) => `<circle cx="${x}" cy="${y - 2}" r="${face === 1 ? 15 : 9.5}" fill="${pip}"/>`).join("")}</svg>`;
 }
 function die(face, { wild, cls = "", i = 0, tag = "span", ...props } = {}) {
   const e = h(tag, { class: "die " + cls, vars: { i }, ...props });
   if (tag === "span") { e.setAttribute("role", "img"); e.setAttribute("aria-label", face ? FACES[face - 1] : "hidden die"); }
-  e.innerHTML = dieArt(face, wild);
+  if (pics && face) e.append(h("img", { src: pics.die[face + (face === wild ? "w" : "")], alt: "", draggable: "false" }));
+  else e.innerHTML = dieArt(face, wild);
   return e;
 }
-const eyes = (y, a, b, r = 9) => `<circle cx="${a}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${b}" cy="${y}" r="${r}" fill="#fff"/><g class="pupil" fill="#1c060d"><circle cx="${a}" cy="${y}" r="${r * .5}"/><circle cx="${b}" cy="${y}" r="${r * .5}"/></g>`;
-const ANIMALS = [
-  // fox
-  `<path d="M14 12 40 32 16 52ZM86 12 60 32 84 52Z" fill="#b34a12"/><path d="M50 24C78 24 90 44 84 62L50 94 16 62C10 44 22 24 50 24Z" fill="#ee7421"/><path d="M50 94 16 62c14-4 28 2 34 16 6-14 20-20 34-16Z" fill="#fff3da"/>${eyes(50, 35, 65)}<ellipse cx="50" cy="88" rx="7" ry="6" fill="#1c060d"/>`,
-  // owl
-  `<path d="M18 14 42 28 20 42ZM82 14 58 28 80 42Z" fill="#4c6a86"/><ellipse cx="50" cy="56" rx="38" ry="37" fill="#6c8fae"/><circle cx="34" cy="50" r="19" fill="#d6e4ee"/><circle cx="66" cy="50" r="19" fill="#d6e4ee"/>${eyes(50, 35, 65, 11)}<path d="M50 56 59 66 50 78 41 66Z" fill="#ffb928"/>`,
-  // hare
-  `<path d="M32 44C18 26 20 2 28 2s16 20 14 38ZM68 44C82 26 80 2 72 2S56 22 58 40Z" fill="#c9a27a"/><path d="M30 34c-6-12-5-24-1-24s8 14 7 24ZM70 34c6-12 5-24 1-24s-8 14-7 24Z" fill="#f0a9a0"/><ellipse cx="50" cy="64" rx="32" ry="31" fill="#e0bd95"/><ellipse cx="50" cy="78" rx="17" ry="13" fill="#fff3da"/>${eyes(58, 36, 64)}<path d="M44 72h12l-6 7Z" fill="#b3424e"/><path d="M46 84h8v8h-8Z" fill="#fff"/>`,
-  // crow in a top hat
-  `<ellipse cx="50" cy="62" rx="34" ry="32" fill="#2b2f45"/><path d="M50 60 82 72 50 86 42 72Z" fill="#ffb928"/><path d="M42 72 82 72 50 86Z" fill="#c9850a"/>${eyes(54, 36, 60)}<path d="M28 4h44v26H28Z" fill="#17192a"/><path d="M28 22h44v8H28Z" fill="#d42a2a"/><rect x="16" y="29" width="68" height="8" rx="4" fill="#17192a"/>`,
-  // cat with an eyepatch
-  `<path d="M16 14 44 30 18 52ZM84 14 56 30 82 52Z" fill="#7e6a9a"/><ellipse cx="50" cy="58" rx="37" ry="34" fill="#a08bc0"/><ellipse cx="50" cy="74" rx="17" ry="13" fill="#eadff5"/>${eyes(52, 35, 65)}<path d="M14 36 88 48" stroke="#1c060d" stroke-width="5"/><path d="M52 42h27l-4 20H57Z" fill="#1c060d"/><path d="M44 68h12l-6 7Z" fill="#b3424e"/><path d="M50 74v6M50 80c-3 5-10 5-12 1M50 80c3 5 10 5 12 1" stroke="#1c060d" stroke-width="3" fill="none" stroke-linecap="round"/>`,
-  // badger
-  `<circle cx="20" cy="32" r="11" fill="#33333d"/><circle cx="80" cy="32" r="11" fill="#33333d"/><path d="M50 20C80 20 90 46 80 66L58 94H42L20 66C10 46 20 20 50 20Z" fill="#f3efe6"/><path d="M26 26c10-6 14-4 16 2l2 34-16 14C12 60 12 38 26 26ZM74 26c-10-6-14-4-16 2l-2 34 16 14c16-16 16-38 2-50Z" fill="#33333d"/>${eyes(50, 34, 66, 8)}<ellipse cx="50" cy="88" rx="10" ry="7" fill="#1c060d"/>`,
-  // toad
-  `<circle cx="28" cy="32" r="17" fill="#5f8f3e"/><circle cx="72" cy="32" r="17" fill="#5f8f3e"/><ellipse cx="50" cy="62" rx="42" ry="31" fill="#7fb352"/><path d="M12 66c18 16 58 16 76 0-4 34-72 34-76 0Z" fill="#dbe8b0"/><path d="M14 66c18 14 54 14 72 0" stroke="#2f4d1c" stroke-width="4" fill="none" stroke-linecap="round"/>${eyes(31, 28, 72, 11)}<circle cx="43" cy="54" r="2.5" fill="#2f4d1c"/><circle cx="57" cy="54" r="2.5" fill="#2f4d1c"/>`,
-  // bear
-  `<circle cx="20" cy="28" r="15" fill="#6d432a"/><circle cx="80" cy="28" r="15" fill="#6d432a"/><circle cx="50" cy="56" r="38" fill="#8b5838"/><ellipse cx="50" cy="72" rx="20" ry="16" fill="#e0bd95"/>${eyes(48, 34, 66)}<ellipse cx="50" cy="64" rx="9" ry="6.5" fill="#1c060d"/><path d="M50 70v6c-4 5-9 4-11 1M50 76c4 5 9 4 11 1" stroke="#1c060d" stroke-width="3" fill="none" stroke-linecap="round"/>`,
-];
-const portrait = (color) => art(`<svg viewBox="0 0 100 100">${ANIMALS[(color || 0) % ANIMALS.length]}</svg>`, "face");
-const CUP = `<svg viewBox="0 0 60 70"><path d="M8 6h44l6 58H2Z" fill="#6b3520"/><path d="M38 6h14l6 58H42Z" fill="#45200f"/><path d="M6 20h48l1 8H5Z" fill="#c9850a"/><ellipse cx="30" cy="7" rx="22" ry="5" fill="#8a4a2c"/></svg>`;
+const DYES = ["#a85a2a", "#34558c", "#8f2530", "#3b3633", "#6d4178", "#7d7c37", "#27797d", "#b8862f"];
+const cupArt = (color) => `<svg viewBox="0 0 60 70"><path d="M8 6h44l6 58H2Z" fill="${DYES[color % DYES.length]}"/><path d="M38 6h14l6 58H42Z" fill="#0004"/><path d="M6 20h48l1 8H5Z" fill="#d9a441"/><ellipse cx="30" cy="7" rx="22" ry="5" fill="${DYES[color % DYES.length]}"/><ellipse cx="30" cy="7" rx="22" ry="5" fill="#fff3"/></svg>`;
+/** Every player is known by the colour of their cup. */
+const portrait = (color = 0) => pics ? h("span", { class: "face", "aria-hidden": "true" }, h("img", { src: pics.cup[color % DYES.length], alt: "", draggable: "false" })) : art(cupArt(color), "face");
 const line = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICON = {
   close: line(`<path d="M5 5l14 14M19 5 5 19"/>`), menu: line(`<path d="M4 7h16M4 12h16M4 17h16"/>`),
@@ -90,10 +111,8 @@ const ICON = {
   card: line(`<rect x="6" y="3" width="12" height="18" rx="2"/>`),
 };
 const POSTER = `<svg viewBox="0 0 640 420">
-<ellipse cx="320" cy="430" rx="420" ry="120" fill="#871524"/>
-<g transform="translate(60 120) scale(2)">${ANIMALS[0]}</g><g transform="translate(420 128) scale(1.9)">${ANIMALS[3]}</g>
 <path d="M0 330h640v90H0Z" fill="#6b3520"/><path d="M0 330h640v14H0Z" fill="#8a4a2c"/>
-<g transform="translate(252 158) rotate(-8 60 100) scale(2.5)"><path d="M8 6h44l6 58H2Z" fill="#a4603a"/><path d="M38 6h14l6 58H42Z" fill="#7a4022"/><path d="M6 20h48l1 8H5Z" fill="#ffb928"/><ellipse cx="30" cy="7" rx="22" ry="5" fill="#c27a4c"/></g>
+<g transform="translate(252 158) rotate(-8 60 100) scale(2.5)"><path d="M8 6h44l6 58H2Z" fill="#a4603a"/><path d="M38 6h14l6 58H42Z" fill="#7a4022"/><path d="M6 20h48l1 8H5Z" fill="#dfae4e"/><ellipse cx="30" cy="7" rx="22" ry="5" fill="#c27a4c"/></g>
 <g transform="translate(150 296) rotate(-12 40 40) scale(.8)">${dieArt(1, 1)}</g><g transform="translate(420 300) rotate(14 40 40) scale(.8)">${dieArt(5)}</g><g transform="translate(505 312) rotate(-6 40 40) scale(.7)">${dieArt(3)}</g></svg>`
   .replace(/<svg viewBox="0 0 100 100">/g, "<g>").replace(/<\/svg>(?=<\/g>)/g, "</g>");
 
@@ -250,12 +269,14 @@ async function solo() {
 
 /* ---------- Layout ---------- */
 function layout() {
-  const wide = !SOLO && innerWidth >= 940 && innerHeight >= 600 && innerWidth > innerHeight;
+  const wide = innerWidth >= 940 && innerHeight >= 600 && innerWidth > innerHeight;
   root.dataset.layout = wide ? "desktop" : "mobile";
 }
-if (SOLO) root.dataset.frame = "";
 layout();
-addEventListener("resize", layout);
+addEventListener("resize", () => {
+  layout();
+  if (in3d() && $(".poster")) fitTable($(".poster"));
+});
 
 let toastTimer;
 function toast(text, ms = 3200) {
@@ -287,7 +308,7 @@ function welcome(who, error) {
   const hosting = !!store.get("host") && !error;
   const name = h("input", { type: "text", id: "name", maxlength: 16, autocomplete: "nickname", value: who.name, placeholder: "What should we call you?" });
   const pw = h("input", { type: "text", id: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false", value: who.password, placeholder: "Ask the host" });
-  $("#app").replaceChildren(h("main", { class: "welcome" }, art(POSTER, "poster", "div"),
+  $("#app").replaceChildren(h("main", { class: "welcome" }, in3d() ? h("div", { class: "poster" }) : art(POSTER, "poster", "div"),
     h("form", { onsubmit(e) {
       e.preventDefault();
       if (!name.value.trim()) return name.focus();
@@ -298,6 +319,8 @@ function welcome(who, error) {
       h("label", { for: "name" }, "Your name"), name,
       !hosting && [h("label", { for: "password" }, "Table password"), pw],
       h("button", { class: "btn gold big" }, hosting ? "Open the table" : "Sit down"))));
+  root.dataset.screen = "welcome";
+  if (in3d()) { stage.hero(); fitTable($(".poster")); }
 }
 
 /* ---------- State updates ---------- */
@@ -340,12 +363,14 @@ function update(next) {
     if (g.log.at(-1) !== before?.log.at(-1)) $("#live").textContent = g.log.at(-1);
   } else C.key = "";
   render();
+  fx = {};
 }
 
 function render() {
   const want = game() ? "game" : "lobby";
   if (screen !== want) {
-    screen = want;
+    screen = root.dataset.screen = want;
+    if (stage) stage.hide();
     if (dialog.open) dialog.close();
     (want === "game" ? gameFrame : lobbyFrame)();
     $("#app").scrollTop = 0;
@@ -449,6 +474,8 @@ function gameFrame() {
     h("aside", { class: "side" + (SOLO ? " quiet" : "") }, h("section", { class: "panel" }, h("h2", null, "What happened"), h("div", { class: "scroll", id: "log" })),
       !SOLO && h("section", { class: "panel", id: "side-chat" })),
     h("section", { class: "controls", id: "controls", "aria-label": "Your move" })));
+  watchFelt.disconnect();
+  watchFelt.observe($("#felt"));
 }
 
 /** Where the wild number shows in red pips; after a reveal that still helps reading the count. */
@@ -461,6 +488,7 @@ function drawGame() {
   // Opponents in turn order, starting from whoever sits to your left.
   const at = Math.max(g.players.findIndex((p) => p.id === S.you), 0);
   const others = [...g.players.slice(at), ...g.players.slice(0, at)].filter((p) => p.id !== S.you);
+  if (in3d()) return drawTable(g, mine, open, bid, others);
   const seats = $("#seats");
   seats.classList.toggle("many", others.length > 2);
   const status = Object.fromEntries(S.members.map((m) => [m.id, [m.connected, m.color, m.bot]]));
@@ -470,7 +498,7 @@ function drawGame() {
     const [connected, color] = status[p.id] || [true, 0];
     return h("div", { class: ["seat", !open && g.turn === p.id && "turn", p.count === 0 && !p.dice.length && "out"].filter(Boolean).join(" "),
       vars: { x: 50 + 41 * Math.cos(rad) + "%", y: 50 + 36 * Math.sin(rad) + "%" } },
-      art(CUP, "cup" + (fx.roll ? " roll" : "")), portrait(color),
+      portrait(color),
       h("div", { class: "top" }, h("span", { class: "who name" }, p.name),
         (p.shield || p.cards > 0 || !connected) && h("span", { class: "marks" },
           !connected && "away", p.shield && h("span", { title: "Shielded", "aria-label": "Shielded" }, art(ICON.shield)),
@@ -494,13 +522,7 @@ function drawGame() {
       const cls = (open ? (counts(d.face, g.outcome.bid, g.wild) ? "hit" : "miss") : fx.roll ? "roll" : "") + (d.shown ? " shown" : "");
       if (!pushing || d.shown) return die(d.face, { wild: g.wild, cls, i });
       return die(d.face, { wild: g.wild, cls, i, tag: "button", id: "my" + i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)),
-        onclick: () => {
-          const hidden = mine.dice.filter((x) => !x.shown).length;
-          if (C.show.has(i)) C.show.delete(i);
-          else if (C.show.size < hidden - 1) C.show.add(i);
-          else toast("Keep at least one die hidden");
-          drawGame();
-        } });
+        onclick: () => pickDie(i) });
     }) : h("span", { class: "soft" }, "You're out of dice"))]);
 
   drawControls(g, mine, open);
@@ -508,7 +530,44 @@ function drawGame() {
   if (!SOLO) drawChat($("#side-chat"));
 }
 
-function centre(g, bid, open) {
+/** The same information as the flat table, laid over the 3D one. */
+function drawTable(g, mine, open, bid, others) {
+  drawControls(g, mine, open);
+  fitTable($("#felt"));
+  const status = Object.fromEntries(S.members.map((m) => [m.id, [m.connected, m.color]]));
+  paint($("#seats"), [others, g.turn, g.bids, g.phase, g.outcome, g.peeks, status], () => others.map((p) => {
+    const last = g.bids.findLast((b) => b.by === p.id), shout = g.outcome?.caller === p.id, peeks = g.peeks.filter((k) => k.target === p.id);
+    const change = g.outcome?.changes.find((c) => c.id === p.id);
+    return h("div", { class: "seat3", "data-id": p.id },
+    shout ? h("div", { class: "bubble say shout" }, g.outcome.spot ? "Spot on!" : "Liar!")
+      : last && (!open || g.outcome.bidder === p.id) && h("div", { class: "bubble say" + (last === bid ? " last" : "") }, String(last.qty), die(last.face, { wild: g.wild })),
+    h("div", { class: "tag" + (!open && g.turn === p.id ? " turn" : "") + (p.count === 0 && !p.dice.length ? " out" : "") },
+      h("span", { class: "who name" }, p.name),
+      (!open || change?.delta) && h("span", { class: "marks" }, open ? null : p.dice.length ? plural(p.dice.length, "die", "dice") : "out",
+        change?.delta ? h("b", { class: "later" }, (change.delta > 0 ? "+" : "−") + Math.abs(change.delta)) : null,
+        !open && p.cards > 0 && h("span", { title: plural(p.cards, "card"), "aria-label": plural(p.cards, "card") }, art(ICON.card), String(p.cards)),
+        !open && p.shield && h("span", { title: "Shielded", "aria-label": "Shielded" }, art(ICON.shield)),
+        status[p.id]?.[0] === false && "away"),
+  !open && p.dice.some((d) => d.face != null && d.shown) && h("span", { class: "marks" }, p.dice.filter((d) => d.shown && d.face != null).map((d) => die(d.face, { wild: g.wild }))),
+      peeks.length > 0 && h("span", { class: "marks" }, art(ICON.peek), peeks.map((k) => die(k.face, { wild: g.wild })))));
+  }));
+  paint($("#centre"), [g.bids, g.phase, g.outcome, g.winner, g.turn, g.wild, g.wild_broken, g.twist, g.clockwise, g.stake, g.odds, g.last_stand], () => centre(g, bid, open));
+  const pushing = g.can_push && !open;
+  paint($("#mine"), [mine?.dice, pushing, [...C.show]], () => mine && mine.dice.map((d, i) => pushing && !d.shown
+    ? h("button", { class: "touch", id: "my" + i, "data-i": i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)), onclick: () => pickDie(i) })
+    : h("span", { class: "sr" }, d.face ? `Your die: ${FACES[d.face - 1]}` : "Your hidden die")));
+  stage.show({ g, me: S.you, picked: C.show, fx, colors: Object.fromEntries(S.members.map((m) => [m.id, m.color])) });
+  drawLog($("#log"));
+  if (!SOLO) drawChat($("#side-chat"));
+}
+function pickDie(i) {
+  if (C.show.has(i)) C.show.delete(i);
+  else if (C.show.size < me().dice.filter((x) => !x.shown).length - 1) C.show.add(i);
+  else toast("Keep at least one die hidden");
+  drawGame();
+}
+
+function centre(g, bid, open, part = open && in3d() ? "count" : "") {
   const facts = h("div", { class: "facts" },
     h("span", null, plural(g.total, "die", "dice") + " in play"),
     g.wild ? h("span", null, die(g.wild, { wild: g.wild }), "wild") : (g.wild_broken || g.twist !== "no_wilds") && h("span", null, g.wild_broken ? "Ones no longer wild" : "No wilds"),
@@ -524,9 +583,13 @@ function centre(g, bid, open) {
       if (c.delta < 0) return `${n} lose${s} ${plural(-c.delta, "die", "dice")}${c.out ? ` and ${s ? "is" : "are"} out` : ""}.`;
       return c.delta > 0 ? `${n} win${s} back ${plural(c.delta, "die", "dice")}.` : `${n} already ha${s ? "s" : "ve"} a full hand.`;
     });
+    const told = what.length > 2 ? `Everyone else loses ${plural(-Math.min(...o.changes.map((c) => c.delta)), "die", "dice")}.` : what.join(" ");
+    // Over the 3D table there is only room for the count; the panel below tells the story.
+    if (part === "story") return h("div", { class: "verdict story" }, h("h2", null, head), h("p", null, told));
+    if (part === "count") return [h("p", { class: "small" }, "There " + (o.actual === 1 ? "is" : "are")), h("div", { class: "verdict" }, h("div", { class: "bid" }, String(o.actual), die(o.bid.face, { wild: g.wild })))];
     return [h("p", { class: "small" }, o.spot ? `${caller} called ${o.bid.qty} ${faceName(o.bid.face, o.bid.qty)} spot on` : `${caller} called liar on ${o.bid.qty} ${faceName(o.bid.face, o.bid.qty)}`),
       h("div", { class: "verdict" }, h("div", { class: "bid" }, String(o.actual), die(o.bid.face, { wild: g.wild })), h("h2", null, head),
-        h("p", null, what.length > 2 ? `Everyone else loses ${plural(-Math.min(...o.changes.map((c) => c.delta)), "die", "dice")}.` : what.join(" ")))];
+        h("p", null, told))];
   }
   const twist = g.last_stand ? "Last stand: no wilds, and the first bid fixes the number"
     : g.twist && (g.twist === "wild_number" ? `${faceName(g.wild).replace(/^./, (c) => c.toUpperCase())} are wild this round` : TWISTS[g.twist][1].replace(/\.$/, ""));
@@ -539,8 +602,9 @@ function centre(g, bid, open) {
 function drawControls(g, mine, open) {
   const my = g.turn === S.you && !open, waiting = member(S.you)?.ready;
   const el = $("#controls");
+  el.classList.toggle("lean", !(S.rules.cards || S.rules.underdog)); // steady height, so the table doesn't jump
   paint(el, [open, my, g.min_bids, g.cards, g.used_card, g.can_pass, g.can_call, g.can_spot, C.qty, C.face, C.show.size, g.turn, g.phase, waiting, S.host, mine?.count, S.paused, g.total, g.wild], () => {
-    const timer = h("div", { class: "timer", id: "timer" }, h("i"));
+    const timer = [h("div", { class: "timer", id: "timer" }, h("i")), open && in3d() && centre(g, null, true, "story")];
     if (g.phase === "over") return [timer, h("p", { class: "status" }, g.winner === S.you ? "The table is yours." : "Good game."),
       S.host ? [h("button", { class: "btn gold big", id: "again", onclick: () => send({ type: "start" }) }, "Play again"),
         h("button", { class: "btn", id: "to-lobby", onclick: () => send({ type: "to_lobby" }) }, "Change players or rules")]
@@ -599,10 +663,14 @@ function tickTimer() {
 }
 setInterval(tickTimer, 100);
 
+/** Alone at the table your name is "You", so the sentences about you need the matching verb. */
+const VERBS = { is: "are", passes: "pass", plays: "play" };
+const aboutYou = (t) => !SOLO || !t.startsWith("You") ? t
+  : t.replace(/^You's/, "Your").replace(/(^You| and) (\w+s)\b/g, (_, a, v) => `${a} ${VERBS[v] || v.slice(0, -1)}`);
 function drawLog(el) {
   if (!el) return;
   const log = game()?.log || [];
-  paint(el, log, () => h("ol", { class: "log" }, log.map((t) => h("li", { class: t.startsWith("—") ? "round" : "" }, t.replace(/^— | —$/g, "")))));
+  paint(el, log, () => h("ol", { class: "log" }, log.map((t) => h("li", { class: t.startsWith("—") ? "round" : "" }, aboutYou(t).replace(/^— | —$/g, "")))));
   if (el._seen !== el._key) { el._seen = el._key; el.scrollTop = el.scrollHeight; }
 }
 function drawChat(el) {
@@ -647,8 +715,9 @@ function sure(text, ask, go) {
   return h("button", { class: "btn", onclick(e) { if (armed) return go(); armed = true; e.currentTarget.textContent = ask; e.currentTarget.classList.add("bone"); } }, text);
 }
 function menu() {
-  openDialog("Menu", (b) => paint(b, [muted, S.host, !!game(), S.members.map((m) => [m.id, m.name, m.bot])], () => [
+  openDialog("Menu", (b) => paint(b, [muted, in3d(), S.host, !!game(), S.members.map((m) => [m.id, m.name, m.bot])], () => [
     h("button", { class: "btn", id: "m-sound", onclick: () => { muted = !muted; store.set("muted", muted); refreshDialog(); } }, muted ? "Turn sound on" : "Turn sound off"),
+    h("button", { class: "btn", id: "m-3d", onclick: () => { const on = !in3d(); store.set("flat", !on); use3d(on); screen = null; render(); if (on && !in3d()) toast("3D isn't available on this device"); } }, in3d() ? "Use simple graphics" : "Use the 3D table"),
     game() && S.host && sure("Change players or rules", "End this game?", () => send({ type: "to_lobby" })),
     game() && S.host && S.members.filter((m) => !m.bot && m.id !== S.you).map((m) => sure(`Remove ${m.name}`, `Remove ${m.name} and let a bot take over?`, () => send({ type: "remove", id: m.id }))),
     !S.host && sure("Leave the table", "Leave for good?", () => { store.set("token", null); send({ type: "leave" }); }),
@@ -683,6 +752,7 @@ addEventListener("keydown", (e) => {
   else if (e.key.toLowerCase() === "s") click("spot");
 });
 
+use3d(!store.get("flat"));
 if (SOLO) solo().catch((e) => { $("#app").textContent = "This browser couldn't start the game: " + e.message; });
 else server();
 }

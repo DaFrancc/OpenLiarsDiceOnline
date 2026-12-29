@@ -2,6 +2,8 @@
 
 Liar's dice for 2–6 players in the browser, with bots and a lot of house rules. One person runs a small program; everyone else opens a link on a phone or computer. Nobody else installs anything.
 
+The table is 3D: green velvet, a wooden rail, leather cups and bone dice, drawn with three.js. It adapts to phones and desktops, draws only while something is moving, and lowers its own resolution on slow machines. Devices without WebGL get a flat table instead, and anyone can switch to it under Menu > Use simple graphics.
+
 ## Hosting
 
 1. Run `open-liars-dice.exe` (Windows) or `./open-liars-dice` (Linux). Your browser opens as the host.
@@ -49,7 +51,7 @@ Release builds from Linux (needs `mingw-w64` and `musl-tools`):
     cargo build --release --target x86_64-pc-windows-gnu
     cargo build --release --target x86_64-unknown-linux-musl
 
-Single-file solo version (phone layout, bots only, no server):
+Single-file solo version (bots only, no server):
 
     rustup target add wasm32-unknown-unknown
     cargo rustc --lib --crate-type cdylib --profile wasm --target wasm32-unknown-unknown
@@ -59,6 +61,7 @@ Single-file solo version (phone layout, bots only, no server):
 
 - `src/game.rs` rules engine, `src/rules.rs` options and presets, `src/bot.rs` bots
 - `src/table.rs` seats, lobby and timing, `src/main.rs` the web server, `src/solo.rs` the in-browser build
-- `web/` the page; it's built into the executable
+- `web/` the page; it's built into the executable. `scene.js` is the 3D table, `app.js` everything else
+- `web/vendor/three.js` the parts of three.js the table uses, packed by the command in `tools/three-entry.mjs`
 
-The server rolls the dice and sends each player only what they're allowed to see. Bots get the same limited view. The bundled fonts, Caprasimo and Figtree, are under the SIL Open Font License (see `web/fonts`).
+The server rolls the dice and sends each player only what they're allowed to see. Bots get the same limited view. The bundled fonts, Caprasimo and Figtree, are under the SIL Open Font License (see `web/fonts`), and three.js is under the MIT License (see `web/vendor`).
