@@ -112,7 +112,11 @@ const ICON = {
   loaded: line(`<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v5M12 16.5v.1"/>`),
   shield: line(`<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6Z"/>`),
   reverse: line(`<path d="M4 8h14l-4-4M20 16H6l4 4"/>`), pass: line(`<path d="M4 12h15M13 6l6 6-6 6"/>`),
-  card: line(`<rect x="6" y="3" width="12" height="18" rx="2"/>`),
+  dice: line(`<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 8.5v.1M15.5 15.5v.1M12 12v.1"/>`),
+  spot: line(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/>`), push: line(`<path d="M12 14V4M8 8l4-4 4 4M4 14v6h16v-6"/>`),
+  twist: line(`<path d="M12 3l2.4 6.2L21 12l-6.6 2.8L12 21l-2.4-6.2L3 12l6.6-2.8Z"/>`), rising: line(`<path d="M3 20h5v-5h5v-5h5V5h3"/>`),
+  half: line(`<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 8h6.5M12 12h8.5M12 16h6.5"/>`), stand: line(`<path d="M6 21V4M6 5h12l-3 4 3 4H6"/>`),
+  more: line(`<path d="M9 5l7 7-7 7"/>`), card: line(`<rect x="6" y="3" width="12" height="18" rx="2"/>`),
 };
 const POSTER = `<svg viewBox="0 0 640 420">
 <path d="M0 330h640v90H0Z" fill="#6b3520"/><path d="M0 330h640v14H0Z" fill="#8a4a2c"/>
@@ -140,48 +144,72 @@ const TWISTS = {
   gift: ["Free card", "Everyone draws a card."],
 };
 const seconds = (s) => (s ? `${s} sec` : "Off");
-const FORM = [
-  ["Dice", [
-    { key: "starting_dice", name: "Dice each", kind: "step", min: 1, max: 8 },
-    { key: "wild", name: "Wild ones", help: "Ones count as whatever number was bid.", kind: "seg", options: [["off", "Off"], ["on", "On"], ["until_bid", "Until someone bids ones"]] },
-    { key: "halve_wild", name: "Half-price ones", help: "A bid on ones needs only half as many dice. Going back takes double plus one.", kind: "switch", when: (r) => r.wild === "on" },
-  ]],
-  ["Calling", [
-    { key: "loss", name: "A wrong call or bluff costs", kind: "seg", options: [["one", "One die"], ["difference", "The amount you were off by"]] },
-    { key: "spot_on", name: "Spot on", help: "Call that a bid is exactly right.", kind: "seg", options: [["off", "Off"], ["regain", "Win a die back"], ["others_lose", "Everyone else loses a die"]] },
-    { key: "rising", name: "Rising stakes", help: "Every few rounds, losses grow by one die.", kind: "seg", options: [[0, "Off"], [3, "Every 3 rounds"], [5, "Every 5"], [8, "Every 8"]] },
-    { key: "last_stand", name: "Last stand", help: "When someone first drops to one die, the next round has no wilds and the first bid fixes the number.", kind: "switch" },
-  ]],
-  ["Homebrew", [
-    { key: "push", name: "Show and reroll", help: "While bidding, put some of your dice in the open and reroll the rest.", kind: "switch" },
-    { key: "cards", name: "Trick cards at the start", kind: "seg", options: [[0, "None"], [1, "1"], [2, "2"], [3, "3"]] },
-    { key: "underdog", name: "Underdog draw", help: "Draw a card each time you lose dice.", kind: "switch" },
-    { key: "card_pool", name: "Cards in the deck", kind: "pool", options: CARDS, when: (r) => r.cards > 0 || r.underdog },
-    { key: "twists", name: "Round twists", help: "A surprise rule that lasts one round.", kind: "seg", options: [["off", "Off"], ["sometimes", "Sometimes"], ["always", "Every round"]] },
-    { key: "twist_pool", name: "Twists that can happen", kind: "pool", options: TWISTS, when: (r) => r.twists !== "off" },
-  ]],
-  ["Table", [
-    { key: "turn_secs", name: "Turn timer", kind: "seg", options: [15, 30, 60, 0].map((s) => [s, seconds(s)]) },
-    { key: "bot_level", name: "Bot skill", kind: "seg", options: [["easy", "Easy"], ["normal", "Normal"], ["sharp", "Sharp"]] },
-    { key: "odds", name: "Odds helper", help: "Show each player how likely the current bid is, going by what they can see.", kind: "switch" },
-  ]],
+const cardsOn = (r) => (r.cards > 0 || r.underdog) && r.card_pool.length > 0, twistsOn = (r) => r.twists !== "off" && r.twist_pool.length > 0;
+/** What every game has: a big value over a small label. */
+const BASICS = [
+  { id: "dice", name: "Dice each", label: "dice each", value: (r) => r.starting_dice, text: "Everyone starts with this many. The last player with dice wins.", fields: [{ key: "starting_dice", name: "Dice each", kind: "step", min: 1, max: 8 }] },
+  { id: "ones", name: "Ones", label: "ones", value: (r) => ({ off: "Plain", on: "Wild", until_bid: "Wild at first" })[r.wild], text: "Wild ones count as whatever number was bid. They can also stop being wild once someone bids on ones.",
+    fields: [{ key: "wild", name: "Ones are wild", kind: "seg", options: [["off", "Never"], ["on", "Always"], ["until_bid", "Until someone bids ones"]] }] },
+  { id: "loss", name: "Wrong calls", label: "per wrong call", value: (r) => (r.loss === "one" ? "1 die" : "1 or more"), text: "What it costs to call wrongly, or to get caught bluffing.",
+    fields: [{ key: "loss", name: "You lose", kind: "seg", options: [["one", "One die"], ["difference", "As many as the bid was off by"]] }] },
+  { id: "timer", name: "Turn timer", label: "per turn", value: (r) => (r.turn_secs ? seconds(r.turn_secs) : "No limit"), text: "If time runs out, a cautious move is made for you.",
+    fields: [{ key: "turn_secs", name: "Time per turn", kind: "seg", options: [15, 30, 60, 0].map((s) => [s, s ? seconds(s) : "No limit"]) }] },
+  { id: "bots", name: "Bot skill", label: "bots", value: (r) => ({ easy: "Easy", normal: "Normal", sharp: "Sharp" })[r.bot_level], text: "How well bots judge a bid.",
+    fields: [{ key: "bot_level", name: "Bots play", kind: "seg", options: [["easy", "Easy"], ["normal", "Normal"], ["sharp", "Sharp"]] }] },
+  { id: "odds", name: "Odds helper", label: "odds helper", value: (r) => (r.odds ? "On" : "Off"), text: "Shows each player how likely the current bid is, going by what they can see.", fields: [{ key: "odds", name: "Show the odds", kind: "switch" }] },
 ];
-function rulesText(r) {
-  const cards = (r.cards > 0 || r.underdog) && r.card_pool.length;
+/** The optional rules. `turn` gives the change that switches one on or off. */
+const EXTRAS = [
+  { id: "push", short: "Show dice as you bid, reroll the rest.", name: "Show and reroll", icon: "push", on: (r) => r.push, turn: (r, on) => ({ push: on }), text: () => "When you bid, you may show some of your dice to everyone and reroll the rest." },
+  { id: "cards", short: "One-use tricks for your turn.", name: "Trick cards", icon: "card", on: cardsOn, value: (r) => [r.cards && `${r.cards} each`, r.underdog && (r.cards ? "+1 per loss" : "1 per loss")].filter(Boolean).join(", "),
+    turn: (r, on) => (on ? { cards: 1, underdog: true, card_pool: r.card_pool.length ? r.card_pool : Object.keys(CARDS) } : { cards: 0, underdog: false }),
+    text: (r) => `Play one card on your turn, before you bid or call.${r.underdog ? " You draw another each time you lose dice." : ""}`, list: (r) => [r.card_pool, CARDS],
+    fields: [{ key: "cards", name: "Cards at the start", kind: "seg", options: [[0, "None"], [1, "1"], [2, "2"], [3, "3"]] }, { key: "underdog", name: "Draw a card each time you lose dice", kind: "switch" }, { key: "card_pool", name: "Cards in the deck", kind: "pool", options: CARDS }] },
+  { id: "twists", short: "Surprise rules for one round.", name: "Round twists", icon: "twist", on: twistsOn, value: (r) => (r.twists === "always" ? "Every round" : "Some rounds"),
+    turn: (r, on) => (on ? { twists: "sometimes", twist_pool: r.twist_pool.length ? r.twist_pool : Object.keys(TWISTS) } : { twists: "off" }),
+    text: () => "A surprise rule that lasts one round.", list: (r) => [r.twist_pool, TWISTS],
+    fields: [{ key: "twists", name: "How often", kind: "seg", options: [["off", "Never"], ["sometimes", "Some rounds"], ["always", "Every round"]] }, { key: "twist_pool", name: "Twists that can happen", kind: "pool", options: TWISTS }] },
+  { id: "spot", short: "Call a bid exactly right.", name: "Spot on", icon: "spot", on: (r) => r.spot_on !== "off", value: (r) => (r.spot_on === "regain" ? "Win a die back" : "Others lose a die"), turn: (r, on) => ({ spot_on: on ? "regain" : "off" }),
+    text: () => "Call that a bid is exactly right. If you're wrong, you lose a die.", fields: [{ key: "spot_on", name: "If you're right", kind: "seg", options: [["off", "Not allowed"], ["regain", "Win a die back"], ["others_lose", "Everyone else loses a die"]] }] },
+  { id: "rising", short: "Losses grow over time.", name: "Rising stakes", icon: "rising", on: (r) => r.rising > 0, value: (r) => `Every ${r.rising} rounds`, turn: (r, on) => ({ rising: on ? 5 : 0 }),
+    text: () => "Losses keep growing by one die as the game goes on.", fields: [{ key: "rising", name: "Rounds between each rise", kind: "seg", options: [[0, "Off"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [8, "8"]] }] },
+  { id: "half", short: "Bids on ones need half the dice.", name: "Half-price ones", icon: "half", on: (r) => r.halve_wild && r.wild === "on", needs: (r) => r.wild !== "on" && "Needs ones to be wild", turn: (r, on) => ({ halve_wild: on }),
+    text: () => "A bid on ones needs only half as many dice. Going back takes double plus one." },
+  { id: "stand", short: "No wilds when someone hits one die.", name: "Last stand", icon: "stand", on: (r) => r.last_stand, turn: (r, on) => ({ last_stand: on }),
+    text: () => "When someone first drops to one die, the next round has no wilds and the first bid fixes the number." },
+];
+// The table settings aren't part of what makes a rule set.
+const TABLE = ["turn_secs", "bot_level", "odds"];
+const ruleSets = () => { const mine = store.get("mine"); return [...presets, ...(mine ? [{ id: "mine", name: "My rules", blurb: "The set you saved.", rules: mine }] : [])]; };
+const withTable = (rules, r) => ({ ...rules, ...Object.fromEntries(TABLE.map((k) => [k, r[k]])) });
+const ruleSet = (r) => ruleSets().find((p) => same(withTable(p.rules, r), r));
+const setName = (r) => ruleSet(r)?.name || "Custom rules";
+const extrasOn = (r) => EXTRAS.filter((x) => x.on(r));
+/** The rules in one look. With `edit`, every part of it can be changed in place. */
+function ruleBoard(r, edit) {
+  const on = extrasOn(r), off = EXTRAS.filter((x) => !x.on(r));
+  const basics = h("div", { class: "basics" }, BASICS.map((b) => h(edit ? "button" : "div", { class: "basic", id: edit && "b-" + b.id, onclick: edit && (() => editRule(b)) }, h("b", null, b.value(r)), h("span", null, b.label))));
+  const face = (x, lit) => [art(ICON[x.icon], "badge"), h("span", { class: "what" }, h("b", null, x.name), lit && x.value && h("em", null, x.value(r)), h("span", { class: "why" }, (!lit && x.needs?.(r)) || x.short))];
+  if (edit) return [basics, h("h3", { class: "tally" }, "Extra rules", h("span", null, `${on.length} of ${EXTRAS.length} on`)),
+    h("div", { class: "extras" }, EXTRAS.map((x) => {
+      const lit = !!x.on(r);
+      return h("div", { class: "extra" + (lit ? " on" : "") },
+        h("button", { class: "open", id: "x-" + x.id, onclick: () => editRule(x) }, face(x, lit), art(ICON.more, "more")),
+        h("button", { class: "switch", id: "t-" + x.id, role: "switch", "aria-checked": String(lit), "aria-label": x.name, disabled: !!x.needs?.(r), onclick: () => setRules({ ...S.rules, ...x.turn(S.rules, !lit) }) }));
+    }))];
+  return [basics, h("h3", { class: "tally" }, "Extra rules", h("span", null, on.length ? `${on.length} on` : "None on")),
+    on.length > 0 && h("div", { class: "extras" }, on.map((x) => { const list = x.list?.(r); return h("details", { class: "extra on" }, h("summary", { class: "open" }, face(x, true), art(ICON.more, "more")),
+      h("div", { class: "full" }, h("p", null, x.text(r)), list && h("ul", { class: "rule-list" }, list[0].map((k) => h("li", null, h("b", null, list[1][k][0] + ": "), list[1][k][1]))))); })),
+    off.length > 0 && h("p", { class: "unused" }, h("b", null, "Not in play: "), off.map((x) => x.name).join(", ")),
+    h("details", { class: "howto" }, h("summary", null, "How a turn works"), h("ul", { class: "rule-list" }, howTo(r).map((t) => h("li", null, t))))];
+}
+function howTo(r) {
   return [
-    `Everyone starts with ${plural(r.starting_dice, "die", "dice")}. The last player with dice wins.`,
-    "On your turn, raise the bid or call the last bidder a liar. A raise is more dice, or the same number of dice showing a higher number.",
+    "Raise the bid, or call the last bidder a liar. A raise is more dice, or the same number of dice showing a higher number.",
     { off: "Nothing is wild.", on: "Ones are wild: they count as whatever number was bid.", until_bid: "Ones are wild until someone bids on ones. Then they're ordinary for the rest of the round." }[r.wild],
-    r.halve_wild && "Switching to ones needs only half as many dice, rounded up. Switching back needs double plus one.",
     r.loss === "one" ? "Call wrongly, or get caught bluffing, and you lose a die." : "Call wrongly, or get caught bluffing, and you lose as many dice as the bid was off by (at least one).",
-    { off: null, regain: "Call spot on if you think the bid is exactly right. You win a die back, up to the starting number, or lose one if you're wrong.", others_lose: "Call spot on if you think the bid is exactly right. Everyone else loses a die, or you do if you're wrong." }[r.spot_on],
-    r.rising > 0 && `Losses grow by one die every ${r.rising} rounds.`,
-    r.last_stand && "Last stand: when someone first drops to one die and at least three players remain, the next round has no wilds and the first bid fixes the number.",
-    r.push && "When you bid, you can tap dice to show them to everyone. Your other hidden dice are rerolled.",
-    cards && `${r.cards ? `Everyone starts with ${plural(r.cards, "trick card")}.` : ""}${r.underdog ? " Losing dice draws you a card." : ""} You can play one per turn, before you bid or call.`.trim(),
-    r.twists !== "off" && r.twist_pool.length && (r.twists === "always" ? "Every round has a twist." : "Some rounds have a twist."),
-    r.turn_secs > 0 && `You have ${r.turn_secs} seconds per turn. If time runs out, a cautious move is made for you.`,
-  ].filter(Boolean);
+    "The last player with dice wins.",
+  ];
 }
 
 /* ---------- Sound ---------- */
@@ -452,8 +480,7 @@ function drawLobby() {
       inv.password && h("p", { class: "small soft" }, `These links include the table password, ${inv.password}.`))];
   });
   if (!SOLO) drawChat($("#lobby-chat"));
-  paint($("#rules"), [S.rules, S.host, store.get("mine")], () => (S.host ? ruleForm() : [h("h2", null, "Tonight's rules"),
-    h("ul", { class: "rule-list" }, rulesText(S.rules).map((t) => h("li", null, t)))]));
+  paint($("#rules"), [S.rules, S.host, store.get("mine")], () => (S.host ? ruleForm() : [h("h2", null, setName(S.rules)), ruleBoard(S.rules)]));
   paint($("#start"), [S.host, seated.length], () => (S.host
     ? h("button", { class: "btn gold big wide", id: "go", disabled: seated.length < 2, onclick: () => send({ type: "start" }) }, seated.length < 2 ? "Add a bot or invite someone" : `Start with ${seated.length} players`)
     : h("p", { class: "status" }, "Waiting for the host to start…")));
@@ -463,38 +490,40 @@ function setRules(rules) {
   if (SOLO) store.set("solo", rules);
   send({ type: "rules", rules });
 }
+function field(f) {
+  const v = S.rules[f.key], id = "f-" + f.key, set = (value) => setRules({ ...S.rules, [f.key]: value });
+  const label = h("div", { id: id + "-l" }, h("label", null, f.name)), named = { "aria-labelledby": id + "-l" };
+  if (f.kind === "switch") return h("div", { class: "rule" }, label, h("button", { class: "switch", id, role: "switch", "aria-checked": String(v), ...named, onclick: () => set(!v) }));
+  if (f.kind === "step") return h("div", { class: "rule" }, label, h("div", { class: "step", role: "group", ...named },
+    h("button", { id: id + "-", "aria-label": "Fewer", disabled: v <= f.min, onclick: () => set(v - 1) }, "−"), h("output", null, v),
+    h("button", { id: id + "+", "aria-label": "More", disabled: v >= f.max, onclick: () => set(v + 1) }, "+")));
+  if (f.kind === "seg") return h("div", { class: "rule tall" }, label, h("div", { class: "seg", role: "group", ...named },
+    f.options.map(([val, text]) => h("button", { id: `${id}-${val}`, ...pressed(v === val), onclick: () => set(val) }, text))));
+  return h("div", { class: "rule tall" }, label, h("div", { class: "chips", role: "group", ...named },
+    Object.entries(f.options).map(([val, [name, help]]) => h("button", { id: `${id}-${val}`, ...pressed(v.includes(val)),
+      onclick: () => set(v.includes(val) ? v.filter((x) => x !== val) : [...v, val]) }, name, h("span", null, help)))));
+}
+/** One rule's own settings. */
+function editRule(rule) {
+  openDialog(rule.name, (b) => {
+    if (!S.host || game()) return dialog.close();
+    paint(b, S.rules, () => [h("p", null, typeof rule.text === "string" ? rule.text : rule.text(S.rules)), (rule.fields || []).map(field), h("button", { class: "btn gold big", id: "rule-done", onclick: () => dialog.close() }, "Done")]);
+  });
+}
 function ruleForm() {
-  const r = S.rules, mine = store.get("mine");
-  const list = [...presets, ...(mine ? [{ id: "mine", name: "My rules", blurb: "The set you saved.", rules: mine }] : [])];
-  // The table settings aren't part of what makes a preset.
-  const keep = (rules) => ({ ...rules, turn_secs: r.turn_secs, bot_level: r.bot_level, odds: r.odds });
-  const chosen = list.find((p) => same(keep(p.rules), r));
-  const set = (key, value) => setRules({ ...S.rules, [key]: value });
-  const field = (f) => {
-    if (f.when && !f.when(r)) return null;
-    const v = r[f.key], id = "f-" + f.key;
-    const label = h("div", { id: id + "-l" }, h("label", null, f.name), f.help && h("p", null, f.help));
-    const named = { "aria-labelledby": id + "-l" };
-    if (f.kind === "switch") return h("div", { class: "rule" }, label, h("button", { class: "switch", id, role: "switch", "aria-checked": String(v), ...named, onclick: () => set(f.key, !v) }));
-    if (f.kind === "step") return h("div", { class: "rule" }, label, h("div", { class: "step", role: "group", ...named },
-      h("button", { id: id + "-", "aria-label": "Fewer", disabled: v <= f.min, onclick: () => set(f.key, v - 1) }, "−"), h("output", null, v),
-      h("button", { id: id + "+", "aria-label": "More", disabled: v >= f.max, onclick: () => set(f.key, v + 1) }, "+")));
-    if (f.kind === "seg") return h("div", { class: "rule tall" }, label, h("div", { class: "seg", role: "group", ...named },
-      f.options.map(([val, text]) => h("button", { id: `${id}-${val}`, ...pressed(v === val), onclick: () => set(f.key, val) }, text))));
-    return h("div", { class: "rule tall" }, label, h("div", { class: "chips", role: "group", ...named },
-      Object.entries(f.options).map(([val, [name, help]]) => h("button", { id: `${id}-${val}`, ...pressed(v.includes(val)),
-        onclick: () => set(f.key, v.includes(val) ? v.filter((x) => x !== val) : [...v, val]) }, name, h("span", null, help)))));
-  };
+  const r = S.rules, chosen = ruleSet(r);
   return [h("h2", null, "House rules"),
-    h("div", { class: "presets" }, list.map((p) => h("button", { class: "preset", id: "p-" + p.id, ...pressed(p === chosen), onclick: () => setRules(keep(p.rules)) }, h("b", null, p.name), h("span", null, p.blurb)))),
-    FORM.map(([title, fields]) => h("div", { class: "group" }, h("h3", null, title), fields.map(field))),
-    !chosen && h("button", { class: "btn wide", id: "save-rules", onclick: () => { store.set("mine", S.rules); toast("Saved as My rules"); drawLobby(); } }, mine ? "Replace My rules with these" : "Save these as My rules")];
+    h("div", { class: "presets", role: "group", "aria-label": "Rule sets" }, ruleSets().map((p) => h("button", { class: "preset", id: "p-" + p.id, ...pressed(p === chosen || (chosen && p.id === chosen.id)), onclick: () => setRules(withTable(p.rules, r)) }, p.name)),
+      !chosen && h("span", { class: "preset custom" }, "Custom rules")),
+    h("p", { class: "blurb" }, chosen ? chosen.blurb : "Your own mix."),
+    ruleBoard(r, true),
+    !chosen && h("button", { class: "btn wide", id: "save-rules", onclick: () => { store.set("mine", S.rules); toast("Saved as My rules"); drawLobby(); } }, store.get("mine") ? "Replace My rules with these" : "Save these as My rules")];
 }
 
 /* ---------- Game ---------- */
 function gameFrame() {
   $("#app").replaceChildren(h("main", { class: "game" },
-    h("header", { class: "bar" }, h("h1", { id: "round" }),
+    h("header", { class: "bar" }, h("div", { class: "title" }, h("h1", { id: "round" }), h("button", { class: "set-name", id: "b-set", onclick: showRules })),
       !SOLO && h("button", { class: "icon-btn", id: "b-talk", "aria-label": "Log and chat", onclick: talk }, art(ICON.talk)),
       SOLO && h("button", { class: "icon-btn", id: "b-talk", "aria-label": "Log", onclick: talk }, art(ICON.talk)),
       h("button", { class: "icon-btn", id: "b-rules", "aria-label": "Rules", onclick: showRules }, art(ICON.rules)),
@@ -513,6 +542,7 @@ const counts = (f, bid, wild) => f === bid.face || f === wild;
 function drawGame() {
   const g = game(), mine = me(), open = g.phase !== "bidding", bid = g.bids.at(-1);
   $("#round").textContent = `Round ${g.round}`;
+  paint($("#b-set"), S.rules, () => { const n = extrasOn(S.rules).length; return [h("span", null, setName(S.rules)), n > 0 && h("b", null, plural(n, "extra rule"))]; });
 
   // Opponents in turn order, starting from whoever sits to your left.
   const at = Math.max(g.players.findIndex((p) => p.id === S.you), 0);
@@ -729,14 +759,7 @@ function drawChat(el) {
 
 /* ---------- Dialogs ---------- */
 function showRules() {
-  openDialog("Tonight's rules", (b) => {
-    paint(b, S.rules, () => {
-      const deck = S.rules.cards > 0 || S.rules.underdog ? S.rules.card_pool : [];
-      const twists = S.rules.twists !== "off" ? S.rules.twist_pool : [];
-      const list = (title, keys, from) => keys.length > 0 && [h("h3", null, title), h("ul", { class: "rule-list" }, keys.map((k) => h("li", null, h("b", null, from[k][0] + ": "), from[k][1])))];
-      return [h("ul", { class: "rule-list" }, rulesText(S.rules).map((t) => h("li", null, t))), list("Trick cards", deck, CARDS), list("Twists", twists, TWISTS)];
-    });
-  });
+  openDialog(setName(S.rules), (b) => paint(b, S.rules, () => ruleBoard(S.rules)));
 }
 function talk() {
   openDialog(SOLO ? "What happened" : "Log and chat", (b) => {
