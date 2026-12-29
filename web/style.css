@@ -123,7 +123,7 @@ input::placeholder { color: var(--soft); opacity: .7; }
 .presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-bottom: 8px; }
 .preset { border: 2px solid var(--line); border-radius: 14px; padding: 6px 4px 7px; min-height: 44px; background: none; font: 400 15px/1.2 var(--display); }
 .preset[aria-pressed=true], .preset.custom { background: var(--bone); color: var(--ink); border-color: var(--gold); }
-.preset.custom { display: grid; place-items: center; }
+.preset.custom { display: grid; place-items: center; text-align: center; }
 .blurb { color: var(--soft); margin: 0 0 14px; }
 .basics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; border-radius: 16px; overflow: hidden; }
 .basic { background: var(--room-2); border: 0; padding: 10px 6px 11px; text-align: center; display: grid; align-content: center; }

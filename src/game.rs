@@ -145,6 +145,8 @@ pub struct GameView {
     pub min_bids: [Option<u8>; FACES as usize],
     pub can_call: bool,
     pub can_spot: bool,
+    /// Whether a right spot-on call wins anything.
+    pub spot_pays: bool,
     pub can_push: bool,
     pub outcome: Option<Outcome>,
     pub winner: Option<Id>,
@@ -409,6 +411,7 @@ impl Game {
                 Some(w) if b.face != w && face == w => b.qty.div_ceil(2),
                 Some(w) if b.face == w && face != w => b.qty * 2 + 1,
                 _ if face > b.face => b.qty,
+                _ if face < b.face && self.rules.climb => return None,
                 _ => b.qty + 1,
             },
         };
@@ -643,6 +646,7 @@ impl Game {
         let mut changes = vec![];
         if spot && correct {
             match self.rules.spot_on {
+                SpotOn::Nothing => self.say("Nobody loses dice.".into()),
                 SpotOn::OthersLose => {
                     for i in 0..self.players.len() {
                         if i != me && self.players[i].count > 0 {
@@ -750,6 +754,7 @@ impl Game {
             min_bids: std::array::from_fn(|i| self.min_bid(i as u8 + 1).filter(|_| my_turn)),
             can_call: my_turn && others_bid,
             can_spot: my_turn && others_bid && self.rules.spot_on != SpotOn::Off,
+            spot_pays: self.rules.spot_on != SpotOn::Nothing,
             can_push: my_turn
                 && self.rules.push
                 && self.players[self.turn].dice.iter().filter(|d| !d.shown).count() > 1,
@@ -803,6 +808,28 @@ mod tests {
         assert!(g.act(1, bid(3, 7)).is_err());
         g.act(1, bid(2, 5)).unwrap();
         g.act(0, bid(3, 1)).unwrap();
+    }
+
+    #[test]
+    fn climbing_bids_never_drop() {
+        let r = Rules { climb: true, ..Rules::default() };
+        let mut g = game(r, &[&[2; 4], &[3; 4]]);
+        g.act(0, bid(2, 3)).unwrap();
+        assert_eq!([1, 2, 3, 4, 6].map(|f| g.min_bid(f)), [None, None, Some(3), Some(2), Some(2)]);
+        assert!(g.act(1, bid(5, 2)).is_err(), "a lower number, even with more dice");
+        g.act(1, bid(4, 5)).unwrap(); // both at once
+        g.act(0, bid(4, 6)).unwrap(); // only the number
+        g.act(1, bid(8, 6)).unwrap(); // only the quantity
+        assert!(!g.can_raise());
+        g.act(0, Action::Call).unwrap();
+
+        // Half-price ones are their own way down and back up.
+        let r = Rules { climb: true, halve_wild: true, ..Rules::default() };
+        let mut g = game(r, &[&[2; 5], &[3; 5]]);
+        g.act(0, bid(4, 5)).unwrap();
+        assert_eq!([1, 4, 5].map(|f| g.min_bid(f)), [Some(2), None, Some(5)]);
+        g.act(1, bid(2, 1)).unwrap();
+        assert_eq!(g.min_bid(2), Some(5));
     }
 
     #[test]
@@ -864,6 +891,18 @@ mod tests {
         g.act(0, bid(1, 4)).unwrap();
         g.act(1, Action::Spot).unwrap();
         assert_eq!(deltas(&g), [(1, -1)]);
+
+        let r = Rules { spot_on: SpotOn::Nothing, ..Rules::default() };
+        let mut g = game(r.clone(), &[&[4, 2, 2], &[4, 3, 6]]);
+        g.act(0, bid(2, 4)).unwrap();
+        g.act(1, Action::Spot).unwrap();
+        assert_eq!((deltas(&g), g.phase), (vec![], Phase::Reveal));
+        g.next_round();
+        assert_eq!((g.current(), g.players[0].count, g.players[1].count), (1, 3, 3));
+        let mut g = game(r, &[&[4, 2, 2], &[4, 3, 6]]);
+        g.act(0, bid(1, 4)).unwrap();
+        g.act(1, Action::Spot).unwrap();
+        assert_eq!(deltas(&g), [(1, -1)], "a wrong call still costs a die");
 
         let r = Rules { spot_on: SpotOn::Off, ..Rules::default() };
         let mut g = game(r, &[&[4], &[4]]);

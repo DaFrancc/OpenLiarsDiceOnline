@@ -99,7 +99,7 @@ pub fn decide(v: &GameView, style: Style, level: BotLevel, rng: &mut impl Rng) -
         _ => (1.0, 0.0),
     };
     let call = if v.can_call { 1.0 - truth + 0.12 + jitter() } else { f64::MIN };
-    let spot = if v.can_spot { exact * (1.15 + style.flair * 0.7) + jitter() } else { f64::MIN };
+    let spot = if v.can_spot { exact * if v.spot_pays { 1.15 + style.flair * 0.7 } else { 1.0 } + jitter() } else { f64::MIN };
     let best = raise.map_or(f64::MIN, |r| r.0);
 
     if !v.used_card && !v.cards.is_empty() {
@@ -195,7 +195,8 @@ mod tests {
             starting_dice: r.random_range(1..=8),
             wild: [Wild::Off, Wild::On, Wild::UntilBid][pick(r)],
             halve_wild: r.random(),
-            spot_on: [SpotOn::Off, SpotOn::Regain, SpotOn::OthersLose][pick(r)],
+            climb: r.random(),
+            spot_on: [SpotOn::Off, SpotOn::Regain, SpotOn::OthersLose, SpotOn::Nothing][r.random_range(0..4)],
             loss: if r.random() { Loss::One } else { Loss::Difference },
             rising: [0, 3, 5][pick(r)],
             last_stand: r.random(),

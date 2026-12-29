@@ -115,7 +115,7 @@ const ICON = {
   dice: line(`<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 8.5v.1M15.5 15.5v.1M12 12v.1"/>`),
   spot: line(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/>`), push: line(`<path d="M12 14V4M8 8l4-4 4 4M4 14v6h16v-6"/>`),
   twist: line(`<path d="M12 3l2.4 6.2L21 12l-6.6 2.8L12 21l-2.4-6.2L3 12l6.6-2.8Z"/>`), rising: line(`<path d="M3 20h5v-5h5v-5h5V5h3"/>`),
-  half: line(`<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 8h6.5M12 12h8.5M12 16h6.5"/>`), stand: line(`<path d="M6 21V4M6 5h12l-3 4 3 4H6"/>`),
+  climb: line(`<path d="M6 12l6-6 6 6M6 19l6-6 6 6"/>`), half: line(`<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 8h6.5M12 12h8.5M12 16h6.5"/>`), stand: line(`<path d="M6 21V4M6 5h12l-3 4 3 4H6"/>`),
   more: line(`<path d="M9 5l7 7-7 7"/>`), card: line(`<rect x="6" y="3" width="12" height="18" rx="2"/>`),
 };
 const POSTER = `<svg viewBox="0 0 640 420">
@@ -160,6 +160,9 @@ const BASICS = [
 ];
 /** The optional rules. `turn` gives the change that switches one on or off. */
 const EXTRAS = [
+  { id: "climb", short: "No dropping to a lower number.", name: "Climbing bids", icon: "climb", on: (r) => r.climb, turn: (r, on) => ({ climb: on }),
+    text: (r) => "On your turn you can raise the number, the quantity, or both. Neither can go down. Without this rule, adding dice lets you switch to any number."
+      + (r.halve_wild ? " Half-price ones still let you switch to ones and back." : r.wild !== "off" ? " Ones are the lowest number, so you can only bid on them until someone bids higher." : "") },
   { id: "push", short: "Show dice as you bid, reroll the rest.", name: "Show and reroll", icon: "push", on: (r) => r.push, turn: (r, on) => ({ push: on }), text: () => "When you bid, you may show some of your dice to everyone and reroll the rest." },
   { id: "cards", short: "One-use tricks for your turn.", name: "Trick cards", icon: "card", on: cardsOn, value: (r) => [r.cards && `${r.cards} each`, r.underdog && (r.cards ? "+1 per loss" : "1 per loss")].filter(Boolean).join(", "),
     turn: (r, on) => (on ? { cards: 1, underdog: true, card_pool: r.card_pool.length ? r.card_pool : Object.keys(CARDS) } : { cards: 0, underdog: false }),
@@ -169,8 +172,8 @@ const EXTRAS = [
     turn: (r, on) => (on ? { twists: "sometimes", twist_pool: r.twist_pool.length ? r.twist_pool : Object.keys(TWISTS) } : { twists: "off" }),
     text: () => "A surprise rule that lasts one round.", list: (r) => [r.twist_pool, TWISTS],
     fields: [{ key: "twists", name: "How often", kind: "seg", options: [["off", "Never"], ["sometimes", "Some rounds"], ["always", "Every round"]] }, { key: "twist_pool", name: "Twists that can happen", kind: "pool", options: TWISTS }] },
-  { id: "spot", short: "Call a bid exactly right.", name: "Spot on", icon: "spot", on: (r) => r.spot_on !== "off", value: (r) => (r.spot_on === "regain" ? "Win a die back" : "Others lose a die"), turn: (r, on) => ({ spot_on: on ? "regain" : "off" }),
-    text: () => "Call that a bid is exactly right. If you're wrong, you lose a die.", fields: [{ key: "spot_on", name: "If you're right", kind: "seg", options: [["off", "Not allowed"], ["regain", "Win a die back"], ["others_lose", "Everyone else loses a die"]] }] },
+  { id: "spot", short: "Call a bid exactly right.", name: "Spot on", icon: "spot", on: (r) => r.spot_on !== "off", value: (r) => ({ regain: "Win a die back", others_lose: "Others lose a die", nothing: "No reward" })[r.spot_on], turn: (r, on) => ({ spot_on: on ? "regain" : "off" }),
+    text: (r) => `Call that a bid is exactly right. If you're wrong, you lose a die.${r.spot_on === "nothing" ? " If you're right, the round ends and nobody loses dice." : ""}`, fields: [{ key: "spot_on", name: "If you're right", kind: "seg", options: [["off", "Not allowed"], ["regain", "Win a die back"], ["others_lose", "Everyone else loses a die"], ["nothing", "Nothing happens"]] }] },
   { id: "rising", short: "Losses grow over time.", name: "Rising stakes", icon: "rising", on: (r) => r.rising > 0, value: (r) => `Every ${r.rising} rounds`, turn: (r, on) => ({ rising: on ? 5 : 0 }),
     text: () => "Losses keep growing by one die as the game goes on.", fields: [{ key: "rising", name: "Rounds between each rise", kind: "seg", options: [[0, "Off"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [8, "8"]] }] },
   { id: "half", short: "Bids on ones need half the dice.", name: "Half-price ones", icon: "half", on: (r) => r.halve_wild && r.wild === "on", needs: (r) => r.wild !== "on" && "Needs ones to be wild", turn: (r, on) => ({ halve_wild: on }),
@@ -180,7 +183,7 @@ const EXTRAS = [
 ];
 // The table settings aren't part of what makes a rule set.
 const TABLE = ["turn_secs", "bot_level", "odds"];
-const ruleSets = () => { const mine = store.get("mine"); return [...presets, ...(mine ? [{ id: "mine", name: "My rules", blurb: "The set you saved.", rules: mine }] : [])]; };
+const ruleSets = () => { const mine = store.get("mine"); return [...presets, ...(mine ? [{ id: "mine", name: "My rules", blurb: "The set you saved.", rules: { ...presets[0].rules, ...mine } }] : [])]; };
 const withTable = (rules, r) => ({ ...rules, ...Object.fromEntries(TABLE.map((k) => [k, r[k]])) });
 const ruleSet = (r) => ruleSets().find((p) => same(withTable(p.rules, r), r));
 const setName = (r) => ruleSet(r)?.name || "Custom rules";
@@ -205,11 +208,13 @@ function ruleBoard(r, edit) {
 }
 function howTo(r) {
   return [
-    "Raise the bid, or call the last bidder a liar. A raise is more dice, or the same number of dice showing a higher number.",
+    "Raise the bid, or call the last bidder a liar.",
+    r.climb ? "A raise can be a higher number, more dice, or both. Neither can go down." : "A raise is more dice showing any number, or the same number of dice showing a higher number.",
+    r.halve_wild && "Switching to ones needs only half as many dice, rounded up. Switching back needs double plus one.",
     { off: "Nothing is wild.", on: "Ones are wild: they count as whatever number was bid.", until_bid: "Ones are wild until someone bids on ones. Then they're ordinary for the rest of the round." }[r.wild],
     r.loss === "one" ? "Call wrongly, or get caught bluffing, and you lose a die." : "Call wrongly, or get caught bluffing, and you lose as many dice as the bid was off by (at least one).",
     "The last player with dice wins.",
-  ];
+  ].filter(Boolean);
 }
 
 /* ---------- Sound ---------- */
@@ -645,7 +650,7 @@ function centre(g, bid, open, part = open && in3d() ? "count" : "") {
     const o = g.outcome, caller = nameOf(o.caller), bidder = nameOf(o.bidder), you = o.bidder === S.you;
     const head = g.winner != null ? (g.winner === S.you ? "You win!" : `${nameOf(g.winner)} wins!`)
       : o.spot ? (o.correct ? "Spot on!" : "Not spot on") : o.correct ? `${bidder} ${you ? "were" : "was"} bluffing` : `${bidder} ${you ? "were" : "was"} telling the truth`;
-    const what = o.changes.map((c) => {
+    const what = !o.changes.length ? ["Nobody loses dice."] : o.changes.map((c) => {
       const n = nameOf(c.id), s = c.id === S.you ? "" : "s";
       if (c.shielded) return `${c.id === S.you ? "Your" : n + "’s"} shield holds.`;
       if (c.delta < 0) return `${n} lose${s} ${plural(-c.delta, "die", "dice")}${c.out ? ` and ${s ? "is" : "are"} out` : ""}.`;

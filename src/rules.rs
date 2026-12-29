@@ -23,6 +23,8 @@ pub enum SpotOn {
     Regain,
     /// A correct call costs everyone else.
     OthersLose,
+    /// A correct call just ends the round.
+    Nothing,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +114,8 @@ pub struct Rules {
     pub wild: Wild,
     /// Bids on the wild face need only half the quantity (Perudo style).
     pub halve_wild: bool,
+    /// A raise may never drop to a lower number, even with more dice.
+    pub climb: bool,
     pub spot_on: SpotOn,
     pub loss: Loss,
     /// Losses grow by one die every this many rounds. 0 is off.
@@ -138,6 +142,7 @@ impl Default for Rules {
             starting_dice: 5,
             wild: Wild::On,
             halve_wild: false,
+            climb: false,
             spot_on: SpotOn::Regain,
             loss: Loss::One,
             rising: 0,

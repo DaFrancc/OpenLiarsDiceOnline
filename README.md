@@ -33,7 +33,8 @@ If you refresh or drop out, your seat is kept. After 20 seconds a bot plays your
 ## House rules
 
 - **Dice and wilds:** 1–8 dice each. Wild ones can be on, off, or on until someone bids ones. Bids on ones can be half price, as in Perudo.
-- **Calling:** lose one die or the amount you were off by, spot-on rewards, rising stakes, and last-stand rounds.
+- **Bidding:** by default, adding dice lets you switch to any number. With climbing bids, neither the number nor the quantity can go down.
+- **Calling:** lose one die or the amount you were off by, spot-on calls with or without a reward, rising stakes, and last-stand rounds.
 - **Show and reroll:** put some dice in the open as you bid and reroll the rest.
 - **Trick cards:** Peek, Reroll, Loaded die, Shield, Reverse and Pass. You choose which are in the deck.
 - **Round twists:** eight surprise rules that each last one round. You choose which can happen.
