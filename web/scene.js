@@ -137,12 +137,13 @@ window.LiarsStage = function (canvas, onMove) {
     for (let i = 0; i < uv.count; i++) uv.setY(i, at[i % n] / 1.55); // texture by real distance, so the grain isn't stretched
     return g;
   };
-  const CUP_H = 1.24, CUP = 1.26;
+  const CUP_H = 1.24; let CUP = 1.52; // grows a little when the rules hand out more dice
   // Mouth down, standing at y = 0.
   const cupShape = (() => {
     const side = lathe([[0.47, 0.03], [0.5, 0], [0.55, 0.02], [0.56, 0.07], [0.535, 0.12], [0.462, 1.12], [0.457, 1.165], [0.442, 1.2], [0.418, 1.226], [0.385, CUP_H]], small ? 32 : 56);
     const top = new T.CircleGeometry(0.386, small ? 32 : 56), p = top.attributes.position; top.rotateX(-Math.PI / 2); top.translate(0, CUP_H, 0);
     for (let i = 0; i < p.count; i++) top.attributes.uv.setXY(i, p.getX(i) / 3.1, p.getZ(i) / 1.55); // flat leather, no streaks to the middle
+    const N = side.attributes.normal, rows = 10; for (let i = rows - 1; i < N.count; i += rows) N.setXYZ(i, 0, 1, 0); // no edge where the two meet
     return T.mergeGeometries([side, top]);
   })();
   const bandShape = T.mergeGeometries([[0.529, 0.17], [0.468, 1.04]].map(([r, y]) => { const g = new T.TorusGeometry(r, 0.013, 8, small ? 32 : 48); g.rotateX(Math.PI / 2); g.translate(0, y, 0); return g; }));
@@ -275,7 +276,7 @@ window.LiarsStage = function (canvas, onMove) {
     diceMesh.count = n; glowMesh.count = g; n = 0;
     for (const c of things.cups.values()) {
       M.compose(c.p, c.q, S1.setScalar(CUP)); cupMesh.setMatrixAt(n, M); cupMesh.setColorAt(n, c.dye); bandMesh.setMatrixAt(n++, M);
-      if (c.p.y < 0.7) blot(c.p.x, c.p.z, 2.15 * Math.max(1 - c.p.y, 0), c.p.y);
+      if (c.p.y < 0.7) blot(c.p.x, c.p.z, 1.7 * CUP * Math.max(1 - c.p.y, 0), c.p.y);
     }
     S1.setScalar(1);
     cupMesh.count = bandMesh.count = n;
@@ -287,18 +288,47 @@ window.LiarsStage = function (canvas, onMove) {
   }
 
   const jitter = (key, n) => hash(key.split("").reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7), n) - 0.5;
-  /** Slide a die to where it belongs, tumbling if it was thrown. */
+  const layouts = new Map();
+  let luck = Math.random(); // every roll falls differently
+  const touching = (a, b) => { // two square dice seen from above
+    const h = DIE * 0.53, dx = b.x - a.x, dz = b.z - a.z;
+    for (const t of [a.yaw, b.yaw]) for (const w of [t, t + Math.PI / 2]) {
+      const ux = Math.cos(w), uz = -Math.sin(w), reach = (y) => h * (Math.abs(Math.cos(w - y)) + Math.abs(Math.sin(w - y)));
+      if (Math.abs(dx * ux + dz * uz) > reach(a.yaw) + reach(b.yaw)) return false;
+    }
+    return true;
+  };
+  /** How `n` dice happen to lie under a cup: random spots, random turns, never overlapping, never poking out. */
+  function scatter(key, n) {
+    key += "*" + n + "*" + CUP;
+    let best = layouts.get(key);
+    if (best) return best;
+    const seed = Math.floor((jitter(key, 1) + 0.5) * 1e9), room = 0.47 * CUP - DIE * 0.72; let c = 0; best = [];
+    const rnd = () => hash(seed + (c++ % 65536), 7 + (c >> 16));
+    for (let round = 0; round < 400 && best.length < n; round++) {
+      const got = [];
+      for (let i = 0; i < 60 && got.length < n; i++) {
+        const r = room * Math.sqrt(rnd()), t = rnd() * TAU, d = { x: Math.cos(t) * r, z: Math.sin(t) * r, yaw: rnd() * TAU };
+        if (!got.some((o) => touching(o, d))) got.push(d);
+      }
+      if (got.length > best.length) best = got;
+    }
+    while (best.length < n) { const t = best.length * 2.4; best.push({ x: Math.cos(t) * room, z: Math.sin(t) * room, yaw: t }); }
+    if (layouts.size > 200) layouts.clear();
+    layouts.set(key, best);
+    return best;
+  }
+  /** Move a die to where it belongs. */
   function sendDie(key, face, x, z, o = {}) {
     let d = things.dice.get(key);
-    const yaw = (o.neat ? 0.34 : 0.7) * jitter(key + (o.salt || 0), 1), q = facing(face, yaw), size = o.size || 1, y = (DIE * size) / 2 + (o.lift || 0), fresh = !d;
-    if (!d) things.dice.set(key, (d = { p: V(x, y, z), q: q.clone(), size: o.from ? size : 0, tone: 1, glow: 0, yawQ: new T.Quaternion() }));
-    const same = !fresh && d.face === face && d.to?.x === x && d.to?.z === z && d.to?.y === y && d.toSize === size;
+    const yaw = o.yaw ?? TAU * jitter(key, 1), q = facing(face, yaw), size = o.size || 1, y = (DIE * size) / 2 + (o.lift || 0), fresh = !d;
+    if (!d) things.dice.set(key, (d = { p: o.from ? o.from.clone() : V(x, y, z), q: q.clone(), size: o.from ? size : 0, tone: 1, glow: 0, yawQ: new T.Quaternion() }));
+    const same = !fresh && d.face === face && d.to?.x === x && d.to?.z === z && d.to?.y === y && d.toSize === size && d.yaw === yaw;
     if (same) return d;
     const turned = d.face !== face || o.from, p0 = o.from ? o.from.clone() : d.p.clone(), q0 = d.q.clone(), s0 = fresh ? size : d.size, to = V(x, y, z);
-    Object.assign(d, { face, to, toSize: size }); d.yawQ.setFromAxisAngle(UP, yaw);
+    Object.assign(d, { face, to, toSize: size, yaw }); d.yawQ.setFromAxisAngle(UP, yaw);
     const travel = V(x - p0.x, 0, z - p0.z), axis = travel.lengthSq() > 0.01 ? V(travel.z, 0, -travel.x).normalize() : V(1, 0, 0.3).normalize(), spin = turned && o.spin !== false ? -(TAU * (1.25 + jitter(key, 5) * 0.6)) : 0, hop = o.spin === false ? 0 : o.from ? 0.75 : turned ? 0.9 : o.hop || 0, roll = new T.Quaternion();
     if (!o.ms) { d.p.copy(to); d.q.copy(q); d.size = size; moves.delete(key); return d; }
-    if (o.from && o.delay) d.size = 0;
     move(key, o.ms, o.delay || 0, (k) => {
       const e = ease(k), bounce = hop * Math.abs(Math.cos(k * Math.PI * (turned ? 2.5 : 1) - (turned ? 0 : Math.PI / 2))) * (1 - k) ** 1.3;
       d.size = mix(s0, size, e); d.p.lerpVectors(p0, to, e); d.p.y = mix(p0.y, y, Math.min(1, e * 1.6)) + bounce;
@@ -313,7 +343,7 @@ window.LiarsStage = function (canvas, onMove) {
     if (delay == null) { d.tone = tone; d.glow = glow; return; }
     move("light" + [...things.dice].find(([, x]) => x === d)[0], 320, delay, (k) => { d.tone = mix(t0, tone, k); d.glow = mix(g0, glow, k) * (1 + Math.sin(k * Math.PI) * 0.5); });
   }
-  function sendCup(id, x, z, ms, delay = 0, arc = 0) {
+  function sendCup(id, x, z, ms, delay = 0, arc = 0, done) {
     let c = things.cups.get(id);
     if (!c) things.cups.set(id, (c = { p: V(x, 0, z), q: new T.Quaternion(), at: "", dye: DYES[(dyes[id] || 0) % DYES.length] }));
     const at = `${x.toFixed(2)}/${z.toFixed(2)}`;
@@ -321,16 +351,16 @@ window.LiarsStage = function (canvas, onMove) {
     c.at = at;
     if (!ms) { c.p.set(x, 0, z); c.q.identity(); moves.delete("cup" + id); return c; }
     const p0 = c.p.clone(), to = V(x, 0, z), tip = new T.Quaternion(), side = V(to.z - p0.z, 0, p0.x - to.x).normalize();
-    move("cup" + id, ms, delay, (k) => { const e = inOut(k); c.p.lerpVectors(p0, to, inOut(clamp(k * 1.5 - 0.35, 0, 1))); c.p.y = Math.sin(e * Math.PI) * arc; c.q.copy(tip.setFromAxisAngle(side, arc ? -Math.sin(e * Math.PI) * 0.55 : 0)); });
+    move("cup" + id, ms, delay, (k) => { const e = inOut(k); c.p.lerpVectors(p0, to, inOut(clamp(k * 1.5 - 0.35, 0, 1))); c.p.y = Math.sin(e * Math.PI) * arc; c.q.copy(tip.setFromAxisAngle(side, arc ? -Math.sin(e * Math.PI) * 0.4 : 0)); }, done);
     return c;
   }
-  /** Pick the cup up, rattle it, slam it down. */
+  /** Rattle the cup on the velvet, then slam it down. */
   function shake(id, x, z, delay, done) {
     const c = sendCup(id, x, z, 0), seed = jitter(String(id), 3), tip = new T.Quaternion(), ax = V(0.8, 0, 0.6 + seed).normalize();
     c.p.y = 0;
     move("cup" + id, 820, delay, (k) => {
       const up = k < 0.2 ? ease(k / 0.2) : k < 0.82 ? 1 : 1 - ((k - 0.82) / 0.18) ** 2, r = Math.sin(k * 46 + seed * 5) * up;
-      c.p.set(x + r * 0.09, up * 0.5 + Math.abs(r) * 0.07, z + Math.cos(k * 39) * up * 0.06); c.q.copy(tip.setFromAxisAngle(ax, r * 0.3));
+      c.p.set(x + r * 0.2, up * 0.12 + Math.abs(r) * 0.06, z + Math.cos(k * 39) * up * 0.13); c.q.copy(tip.setFromAxisAngle(ax, r * 0.16));
     }, done);
   }
 
@@ -340,10 +370,10 @@ window.LiarsStage = function (canvas, onMove) {
     camera.fov = v.fov; camera.position.copy(v.eye); camera.lookAt(v.at); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
   }
   const headroom = () => Math.min(62, area.height * 0.17) / area.height; // room above the farthest cup for a name and a bid
-  /** From your own seat, leaning over your dice: they fill the bottom of the picture and the far players sit along the top. */
-  function seatView(half) {
-    const hi = 1 - 2 * headroom(), as = area.width / area.height, far = -(B - 0.95), near = B - 0.22, dice = B - MINE;
-    let h = 2.35, back = 1.75, v;
+  /** From your own seat: your cup, or the dice under it, at the bottom of the picture and the far players along the top. */
+  function seatView(half, close) {
+    const hi = 1 - 2 * headroom(), as = area.width / area.height, far = -(B - 0.95), near = close ? B - MINE + 0.47 * CUP + 0.2 : B - 0.12, dice = B - MINE;
+    let h = close ? 2 : 6, back = close ? 1.25 : 2.6, v;
     for (let i = 0; i < 12; i++) {
       const z = dice + back, low = Math.atan2(h, z - near), top = Math.atan2(h - CUP_H * CUP, z - far);
       let a = top, b = low; // tilt so both fit exactly
@@ -372,8 +402,8 @@ window.LiarsStage = function (canvas, onMove) {
     return v;
   }
   let framing = { half: 1.2, points: [] };
-  function lookAtTable(up, ms) {
-    if (area) steer(up ? frameOn(framing.points, wide ? 0.98 : 1.08) : seatView(framing.half), ms);
+  function lookAtTable(ms) {
+    if (area) steer(looking === "count" ? frameOn(framing.points, wide ? 0.98 : 1.08) : seatView(framing.half, looking === "dice"), ms);
   }
   function steer(to, ms) {
     const from = { eye: view.eye.clone(), at: view.at.clone(), fov: view.fov };
@@ -384,9 +414,11 @@ window.LiarsStage = function (canvas, onMove) {
   function place() {
     for (const s of seats) anchors.seats[s.id] = screenAt(s.crown);
     // The bid floats over the open velvet between you and the others.
-    if (looking === "true") anchors.centre = screenAt(V(0, 0, 0.1));
-    else { const a = screenAt(V(0, 0, -B + 1.7)), b = screenAt(V(0, DIE, B - MINE - DIE * 1.6)); anchors.centre = { x: a.x, y: (a.y + b.y) / 2 }; }
-    anchors.mine = mineAt.map((p) => ({ ...screenAt(p), size: Math.abs(screenAt(V(p.x + DIE * 0.72, p.y, p.z)).x - screenAt(V(p.x - DIE * 0.72, p.y, p.z)).x) }));
+    if (looking === "count") anchors.centre = screenAt(V(0, 0, 0.1));
+    else { const a = screenAt(V(0, 0, -B + 1.7)), b = screenAt(looking === "dice" ? V(0, DIE, B - MINE - 0.5 * CUP) : V(0, CUP_H * CUP, B - MINE - 0.4 * CUP)); anchors.centre = { x: a.x, y: (a.y + b.y) / 2 }; }
+    anchors.mine = mineAt.map((p) => ({ ...screenAt(p), size: Math.abs(screenAt(V(p.x + DIE * 0.6, p.y, p.z)).x - screenAt(V(p.x - DIE * 0.6, p.y, p.z)).x) }));
+    const m = B - MINE, r = CUP * 0.56, top = screenAt(V(0, CUP_H * CUP, m - r * 0.7)).y, foot = screenAt(V(0, 0, m + r)).y;
+    anchors.cup = { x: screenAt(V(0, 0, m)).x, top, foot, w: screenAt(V(r, 0, m)).x - screenAt(V(-r, 0, m)).x };
     onMove(anchors);
   }
   function resize() {
@@ -398,13 +430,17 @@ window.LiarsStage = function (canvas, onMove) {
 
   /* ---------- Following the game ---------- */
   /** Where everyone's dice slide for the count: a ring around the middle, close enough to read. */
+  const crowded = { 4: [[-1.72, 0.1], [-1, -2.5], [1, -2.5], [1.72, 0.1]], 5: [[-1.72, 0.4], [-1.72, -1.95], [0, -3.7], [1.72, -1.95], [1.72, 0.4]] };
   function countAt(i, n) {
+    if (!wide && crowded[n]) return V(crowded[n][i][0], 0, crowded[n][i][1]);
     const deg = 90 + (n > 1 ? { 2: 110, 3: 150, 4: 164, 5: 164 }[n] * (0.5 - i / (n - 1)) : 0), keep = N; N = 3;
-    const [x, z] = edge(wide ? 3.1 : 1.62, wide ? 1.75 : 2.35, (deg * Math.PI) / 180); N = keep;
+    const [x, z] = edge(wide ? 3.2 : 1.72, wide ? 1.85 : 4 - 1.03 * CUP, // clear of the lifted cups
+      (deg * Math.PI) / 180); N = keep;
     return V(x, 0, -z);
   }
   let mineAt = [], sig = "", dyes = {};
-  const MINE = 0.75; // how far in from the edge your dice lie
+  const MINE = 1.12; // how far in from the edge your cup stands
+  let before = {}; // what each player had, to notice a reroll
   const spreads = { 1: 0, 2: 62, 3: 100, 4: 122, 5: 138 };
   function seatAt(i, n) {
     const deg = 90 + (n > 1 ? spreads[n] / 2 - (spreads[n] * i) / (n - 1) : 0), t = (deg * Math.PI) / 180, [x, z] = edge(A, B, t);
@@ -414,86 +450,98 @@ window.LiarsStage = function (canvas, onMove) {
   const api = {
     /** `o` holds: game view, my id, colours by id, which of my dice are picked, and what just happened. */
     show(o) {
-      const { g, me, colors, picked, fx } = o, open = g.phase !== "bidding", first = hidden || sig !== "game";
+      const { g, me, colors, picked, fx, look, most } = o, open = g.phase !== "bidding", first = hidden || sig !== "game";
       hidden = false; sig = "game";
       inkPips(g.wild || 0);
       dyes = colors;
+      CUP = 1.52 + Math.max(0, most - 5) * 0.075;
       const at = Math.max(g.players.findIndex((p) => p.id === me), 0), mine = g.players.find((p) => p.id === me);
       const others = [...g.players.slice(at), ...g.players.slice(0, at)].filter((p) => p.id !== me);
       if (first || fx.roll) { for (const k of [...moves.keys()]) if (k !== "camera") moves.delete(k); things.dice.clear(); }
       if (first) things.cups.clear();
+      if (first || fx.roll) before = {};
+      if (fx.roll) luck = Math.random();
       decks = []; seats = [];
       const keep = new Set(), cups = new Set(), still = first && !fx.roll, ms = still ? 0 : 1, turnAt = [];
       const bid = open ? g.outcome.bid : null, hit = (f) => f === bid.face || f === g.wild;
-      const lit = (d, face) => (open ? light(d, hit(face) ? 1.12 : 0.34, hit(face) ? 1 : 0, still ? null : 1000) : light(d, 1, 0, null));
+      const lit = (d, face, picked_) => (open ? light(d, hit(face) ? 1.12 : 0.34, hit(face) ? 1 : 0, still ? null : 1000) : light(d, 1, picked_ ? 1 : 0, null));
 
+      const full = !wide && others.length > 3;
       others.forEach((p, i) => {
-        const seat = seatAt(i, others.length), cup = seat(0.95), pile = countAt(i, others.length), side = V(-cup.z / B, 0, cup.x / A).normalize(), back = seat(0.85);
-        if (p.cards) { const c = seat(0.95).addScaledVector(side, -1.35); decks.push({ x: c.x - 0.12, z: c.z, n: Math.min(p.cards, 5), yaw: jitter(String(p.id), 2) * 0.5 }); }
-        seats.push({ id: p.id, crown: open ? pile.clone().setZ(pile.z - DIE * 1.3).setY(DIE) : cup.clone().setY(CUP_H * CUP) });
+        const seat = seatAt(i, others.length), cup = seat(0.95), pile = countAt(i, others.length), side = V(-cup.z / B, 0, cup.x / A).normalize(), back = seat(full ? -2.4 : 0.85); // a full table on a phone has no room for them
+        if (p.cards && !(open && full)) { const c = seat(0.95).addScaledVector(side, -1.35); decks.push({ x: c.x - 0.12, z: c.z, n: Math.min(p.cards, 5), yaw: jitter(String(p.id), 2) * 0.5 }); }
+        seats.push({ id: p.id, crown: open ? pile.clone().setZ(pile.z - 0.47 * CUP).setY(DIE) : cup.clone().setY(CUP_H * CUP) });
         if (g.turn === p.id && !open) turnAt.push(cup);
         if (p.dice.length) {
           cups.add(p.id);
-          if (fx.roll && ms) shake(p.id, cup.x, cup.z, i * 45);
-          else if (open) sendCup(p.id, back.x, back.z, ms * 620, 260 + i * 60, 1.15);
+          const shown = p.dice.filter((d) => d.shown).length;
+          if (ms && !open && (fx.roll || shown > (before[p.id] ?? shown))) shake(p.id, cup.x, cup.z, fx.roll ? i * 45 : 250);
+          else if (open) sendCup(p.id, back.x, back.z, ms * 900, 260 + i * 60, 1.4);
           else sendCup(p.id, cup.x, cup.z, 0);
+          before[p.id] = shown;
         }
-        const up = p.dice.map((d, j) => [d, j]).filter(([d]) => d.face != null), n = up.length, rows = n > 4 ? 2 : 1, per = Math.ceil(n / rows), gap = DIE * 1.22;
-        const mid = open ? pile : seat(2.05);
-        up.forEach(([d, j], k) => {
-          const key = `${p.id}:${j}`, row = Math.floor(k / per), cols = row === rows - 1 ? n - per * row : per;
-          const x = mid.x + ((k % per) - (cols - 1) / 2) * gap, z = mid.z + (row - (rows - 1) / 2) * gap;
+        // Dice keep the scatter they fell in: under the cup, pushed into the open, and gathered for the count.
+        const spot = scatter(`${p.id}/${luck}`, p.dice.length), mid = open ? pile : seat(2.35);
+        p.dice.forEach((d, j) => {
+          if (d.face == null) return;
+          const key = `${p.id}:${j}`, s = spot[j], known = things.dice.has(key);
           keep.add(key);
-          const known = things.dice.has(key), size = 1, from = known || first ? null : V(cup.x, DIE / 2, cup.z);
-          // Dice a cup was hiding are simply there when it lifts; dice being shown slide out from under it.
-          const e = open && !known ? sendDie(key, d.face, x, z, { neat: true, size, ms: ms * 620, delay: 620, spin: false, from: ms ? V(back.x + ((k % per) - 1) * gap, DIE / 2, back.z + (row - 0.5) * gap) : null }) : sendDie(key, d.face, x, z, { neat: true, size, ms: ms * (fx.roll ? 0 : 520), hop: 0.1, delay: fx.roll ? 0 : open ? 500 : 0 });
-          if (from && !open && !fx.roll) { const to = V(x, (DIE * size) / 2, z); move(key, 520, 0, (q) => e.p.lerpVectors(from, to, ease(q))); }
-          lit(e, d.face);
+          lit(sendDie(key, d.face, mid.x + s.x, mid.z + s.z, { yaw: s.yaw, spin: false, from: known || still ? null : V(cup.x + s.x, DIE / 2, cup.z + s.z), ms: ms * 640, delay: open ? 540 + i * 60 : fx.roll ? 900 : 300 }), d.face);
         });
       });
 
-      // Your own dice, spilled in front of you.
+      // Your own dice stay under your cup until you lift it.
       mineAt = [];
+      const mid = V(0, 0, B - MINE), pile = V(0, 0, wide ? 1.95 : 2.75), lifted = look && !open;
       if (mine) {
-        const n = mine.dice.length, blind = !open && mine.dice.some((d) => d.face == null), size = 1, gap = DIE * size * 1.42, rows = n > 5 && A < 5 ? 2 : 1, per = Math.ceil(n / rows), z = open ? (wide ? 1.75 : 2.3) : B - MINE - (rows - 1) * gap * 0.35;
-        const beside = (per * gap) / 2 + 1.05, aside = V(-beside - (wide ? 0.75 : 0.3), 0, B - (wide ? 1.25 : 1.9)), mid = V(0, 0, B - MINE - 0.15);
+        const n = mine.dice.length, faces = mine.dice.map((d) => (d.shown ? "" : d.face)).join(), shown = mine.dice.filter((d) => d.shown).length;
+        const rolled = fx.roll || (!open && before.me != null && before.me !== faces), spot = scatter(`${me}/${luck}/${open ? before.salt : (before.salt = rolled ? (before.salt || 0) + 1 : before.salt || 0)}`, n);
+        const aside = V(wide ? -2.6 : -1.95, 0, B - (wide ? 1.3 : 2.1)), away = things.cups.get(me)?.p.distanceTo(mid) > 0.3;
         if (n) {
           cups.add(me);
-          const c = blind ? (wide ? V(-1.75, 0, mid.z - 0.1) : mid) : aside, arc = blind ? 0 : 0.9; // a cup with dice under it slides, never lifts
-          if (fx.roll && ms) shake(me, mid.x, mid.z, 0, () => sendCup(me, c.x, c.z, 480, 0, arc));
-          else sendCup(me, c.x, c.z, ms * 500, 0, arc);
+          if (rolled && ms && !away) shake(me, mid.x, mid.z, 0);
+          else if (rolled && ms) sendCup(me, mid.x, mid.z, 420, 0, 1.2, () => shake(me, mid.x, mid.z, 0));
+          else { const c = open || lifted ? aside : mid; sendCup(me, c.x, c.z, ms * (open ? 700 : 460), 0, 1.25); }
         }
-        if (g.cards.length) decks.push({ x: beside + (wide ? -0.1 : 0.1), z: B - (wide ? 1.35 : 1.85), n: Math.min(g.cards.length, 5), yaw: -0.2 });
+        if (!open) before.me = faces;
+        if (g.cards.length) decks.push({ x: wide ? 2.3 : 1.7, z: B - (wide ? 1.35 : 1.3), n: Math.min(g.cards.length, 5), yaw: -0.2 });
         mine.dice.forEach((d, i) => {
-          const row = Math.floor(i / per), cols = row === rows - 1 ? n - per * row : per, x = ((i % per) - (cols - 1) / 2) * gap, chosen = picked.has(i), z0 = z + (row - (rows - 1) / 2) * gap * 1.1, pz = z0 - (d.shown ? DIE * (rows > 1 ? 0.5 : 1.5) : chosen ? DIE * 0.6 : 0), key = `${me}:${i}`;
-          mineAt.push(V(x, DIE * size * 0.5, pz));
+          const s = spot[i], chosen = picked.has(i), key = `${me}:${i}`, c = open ? pile : mid;
+          let x = c.x + s.x, z = c.z + s.z;
+          if (d.shown && !open) { // out in the open, loosely beside the cup
+            const k = mine.dice.slice(0, i).filter((q) => q.shown).length;
+            x = 0.56 * CUP + 0.32 + Math.floor(k / 4) * 0.52 + jitter(key + luck, 2) * 0.1; z = mid.z - 0.62 + (k % 4) * 0.46 + jitter(key + luck, 3) * 0.05;
+          }
+          mineAt.push(V(x, DIE / 2, z));
           if (d.face == null) return;
           keep.add(key);
-          const thrown = fx.roll && ms;
-          lit(sendDie(key, d.face, x, pz, { neat: true, size, salt: g.round, lift: chosen ? 0.05 : 0, ms: ms * (thrown ? 760 : 300), hop: 0.12, from: thrown ? V(x * 0.4, DIE / 2, B - MINE - 0.15 + (i % 2 ? 0.2 : -0.12)) : null, delay: thrown ? 1060 + i * 35 : 0 }), d.face);
+          const wait = open ? 420 : fx.roll ? 800 : rolled && away ? 430 : 0;
+          lit(sendDie(key, d.face, x, z, { yaw: s.yaw, spin: false, lift: chosen ? 0.05 : 0, ms: ms * (open || (d.shown && !fx.roll) ? 640 : rolled ? 1 : 140), delay: wait }), d.face, chosen);
         });
         if (g.turn === me && !open) turnAt.push(null);
+        framing.half = open ? 1 : Math.max(lifted ? 0.47 * CUP + 0.12 : 0.56 * CUP + 0.25, shown ? 0.56 * CUP + 0.6 + (shown > 4 ? 0.52 : 0) : 0);
       }
-      framing = { half: Math.max(...mineAt.map((p) => Math.abs(p.x)), 0.6) + DIE * 0.9,
-        points: [...seats.map((s) => Object.assign(s.crown.clone(), { label: true })), ...seats.flatMap((s) => [V(s.crown.x - 0.62, 0, s.crown.z + 0.8), V(s.crown.x + 0.62, 0, s.crown.z + 0.8)]), ...mineAt.map((p) => V(p.x + Math.sign(p.x) * DIE, 0, p.z + DIE))] };
+      const r = 0.47 * CUP;
+      framing.points = [...seats.map((s) => Object.assign(s.crown.clone(), { label: true })), ...seats.flatMap((s) => [V(s.crown.x - r - 0.08, 0, s.crown.z + 2 * r), V(s.crown.x + r + 0.08, 0, s.crown.z + 2 * r)]), V(0, 0, pile.z + r + 0.1)];
       for (const k of things.dice.keys()) if (!keep.has(k)) things.dice.delete(k);
       for (const k of things.cups.keys()) if (!cups.has(k)) things.cups.delete(k);
 
       turnRing.visible = !!turnAt[0];
       if (turnAt[0]) { const to = turnAt[0].clone().setY(0.012), from = turnRing.position.clone(); if (to.distanceTo(from) > 0.01) { if (ms) move("ring", 320, 0, (k) => turnRing.position.lerpVectors(from, to, ease(k))); else turnRing.position.copy(to); } }
 
-      if (first || looking !== String(open)) { looking = String(open); lookAtTable(open, first ? 0 : 800); } else place();
+      const mode = open ? "count" : lifted ? "dice" : "cup", key = `${mode}/${framing.half}/${CUP}`;
+      if (first || framing.key !== key) { framing.key = key; looking = mode; lookAtTable(first ? 0 : open ? 900 : 520); } else place();
       wake();
     },
     /** The welcome picture: a spilled cup in the middle of the velvet. */
     hero() {
-      hidden = false; sig = "hero"; looking = ""; moves.clear(); things.dice.clear(); things.cups.clear(); seats = []; mineAt = []; turnRing.visible = false; dyes = { x: 0, y: 1, z: 3 };
+      hidden = false; sig = "hero"; looking = ""; moves.clear(); things.dice.clear(); things.cups.clear(); seats = []; mineAt = []; turnRing.visible = false; CUP = 1.45; dyes = { x: 0, y: 1, z: 3 };
       inkPips(1); buildTable(6.4, 4.5, 2.4);
       decks = [{ x: 1.55, z: -0.35, n: 3, yaw: 0.3 }];
-      const c = sendCup("x", -1.15, -0.1, 0); c.p.y = 0.68; c.q.setFromEuler(new T.Euler(0.2, 0.5, Math.PI / 2 + 0.06));
-      sendCup("y", -0.55, -1.9, 0); sendCup("z", 1.15, -2, 0);
+      const c = sendCup("x", -1.3, -0.1, 0); c.p.y = 0.76; c.q.setFromEuler(new T.Euler(0.2, 0.5, Math.PI / 2 + 0.06));
+      sendCup("y", -0.6, -2.05, 0); sendCup("z", 1.25, -2.1, 0);
       [[1, -0.3, 0.5], [5, 0.22, 0.2], [1, 0.52, 0.72], [3, 0.02, 0.95], [6, 0.86, 0.3]].forEach(([f, x, z], i) => sendDie("h" + i, f, x, z, { size: 1 }));
-      if (area) steer(frameOn([V(-1.8, 0.9, 0), V(1.8, 0.9, 0), V(0, 1.6, -1.9), V(-1.3, 0, 1.3), V(1.3, 0, 1.3)], 0.5), 0);
+      if (area) steer(frameOn([V(-1.8, 0.9, 0), V(1.8, 0.9, 0), V(0, 1.75, -2), V(-1.3, 0, 1.3), V(1.3, 0, 1.3)], 0.5), 0);
       wake();
     },
     hide() { hidden = true; sig = ""; area = null; moves.clear(); },
@@ -506,7 +554,7 @@ window.LiarsStage = function (canvas, onMove) {
       const a = area.width / area.height;
       if (sig !== "hero") { const was = A; buildTable(...(a > 1.35 ? [6.4, 4.5, 2.4] : a > 0.95 ? [4.8, 4.5, 2.6] : [3.5, 4.9, 3])); if (was !== A) sig = ""; }
       resize();
-      if (sig === "hero") api.hero(); else if (sig) lookAtTable(looking === "true", 0);
+      if (sig === "hero") api.hero(); else if (sig) lookAtTable(0);
       return sig === "";
     },
     /** Small pictures of the dice and players, so buttons and labels match the table. */
@@ -527,7 +575,7 @@ window.LiarsStage = function (canvas, onMove) {
       renderer.setClearAlpha(bg); renderer.setPixelRatio(ratio); renderer.setSize(size.x, size.y, false); redNow = null;
       return out;
     },
-    stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, ratio, moving: moves.size, drawing: !!frame }),
+    stats: () => ({ scatter, room: 0.47 * CUP, die: DIE, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures, ratio, moving: moves.size, drawing: !!frame }),
   };
   canvas.addEventListener("webglcontextrestored", wake);
   canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());

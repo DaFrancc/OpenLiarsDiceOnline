@@ -343,7 +343,16 @@ dialog h3 { font-size: 18px; margin-top: 8px; }
 .tag .later { color: #ff8b78; animation: rise .35s 1.4s both; }
 .bubble { box-shadow: 0 3px 10px #0008; font-size: 17px; --die: 21px; padding: 3px 10px; opacity: .8; }
 .touch { border: 0; background: none; border-radius: 22%; }
-.touch[aria-pressed=true] { box-shadow: 0 0 0 3px var(--gold), 0 0 16px var(--gold); }
+.touch { border-radius: 50%; }
+[data-layout=mobile] .count .seat3 { grid-auto-flow: column; align-items: center; gap: 4px; }
+.look { display: none; }
+[data-gl] .felt > .look { inset: 0 auto auto 0; display: flex; align-items: flex-end; justify-content: center; border-radius: 26px 26px 40% 40% / 26px 26px 18% 18%; padding: 0 0 14px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; will-change: transform; }
+[data-gl] .felt > .look[hidden] { display: none; }
+.look span { background: #15110ce0; color: var(--text); font-weight: 700; font-size: 15px; padding: 7px 14px; border-radius: 999px; white-space: nowrap; box-shadow: 0 2px 8px #0007; }
+[data-gl] .felt > .look[aria-pressed=true] { padding: 0; align-items: center; border-radius: 999px; }
+.lift { border: 0; background: none; padding: 0; touch-action: none; user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+.lift[aria-pressed=true] { transform: rotate(-24deg) translateY(-6px); }
+.mine .dice .die { rotate: var(--tilt, 0deg); }
 [data-gl] .controls { background: linear-gradient(#241d15f5, #15110cfa); position: relative; z-index: 1; border-top: 1px solid #a8743b66; }
 [data-gl] .faces button { background: #ffffff12; }
 [data-gl] .faces button[aria-pressed=true] { background: var(--gold); }

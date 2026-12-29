@@ -71,6 +71,10 @@ function place(at) {
     set(e, x, y);
   }
   set($("#centre"), at.centre.x - box.left, at.centre.y - box.top);
+  const look = $("#look"), open = C.look, foot = Math.min(at.cup.foot - box.top, box.height - 6);
+  look.style.width = open ? "auto" : at.cup.w + "px";
+  look.style.height = open ? "44px" : Math.max(foot - (at.cup.top - box.top), 60) + "px";
+  set(look, at.cup.x - box.left, open ? box.height - 28 : (foot + at.cup.top - box.top) / 2);
   document.querySelectorAll(".touch").forEach((e) => {
     const m = at.mine[e.dataset.i];
     if (m) { set(e, m.x - box.left, m.y - box.top); e.style.width = e.style.height = m.size + "px"; }
@@ -325,7 +329,30 @@ function welcome(who, error) {
 
 /* ---------- State updates ---------- */
 let screen = null, endsAt = null, span = 1, fx = {};
-const C = { qty: 1, face: 2, show: new Set(), key: "", sent: false };
+const C = { qty: 1, face: 2, show: new Set(), key: "", sent: false, look: false };
+/** Your dice stay under your cup. Press to lift it, press again to cover them; hold to take just a quick look. */
+function lookAt(on) {
+  const g = game(), mine = me();
+  if (!g || g.phase !== "bidding" || !mine?.dice.length) return;
+  if (on && mine.dice.every((d) => d.face == null || d.shown)) return toast("Nobody can look at their own dice this round");
+  if (C.look === on) return;
+  C.look = on;
+  if (!on) C.show.clear();
+  drawGame();
+}
+function lookButton(e) {
+  e.addEventListener("pointerdown", (ev) => {
+    if (ev.button) return;
+    const open = !C.look, since = performance.now();
+    lookAt(open);
+    if (!open || !C.look) return;
+    const up = () => { removeEventListener("pointerup", up); removeEventListener("pointercancel", up); if (performance.now() - since > 500) lookAt(false); };
+    addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  });
+  e.addEventListener("click", (ev) => { if (!ev.detail) lookAt(!C.look); }); // keyboard and screen readers
+  e.addEventListener("contextmenu", (ev) => ev.preventDefault());
+  return e;
+}
 const game = () => S.game;
 const member = (id) => S.members.find((m) => m.id === id);
 const me = () => game()?.players.find((p) => p.id === S.you);
@@ -339,6 +366,8 @@ function update(next) {
   C.sent = false;
   endsAt = S.remaining == null ? null : performance.now() + S.remaining;
   fx = {};
+  const held = (x) => JSON.stringify(x?.players.find((p) => p.id === S.you)?.dice);
+  if (!g || g.phase !== "bidding" || before?.round !== g.round || held(before) !== held(g) || (g.bids.length > before.bids.length && g.bids.at(-1).by === S.you)) C.look = false;
   if (g) {
     const key = `${g.round}/${g.turn}/${g.bids.length}/${g.phase}`;
     if (!before || before.round !== g.round || (before.phase === "over" && g.phase !== "over")) { fx.roll = true; sound.roll(); }
@@ -470,7 +499,7 @@ function gameFrame() {
       SOLO && h("button", { class: "icon-btn", id: "b-talk", "aria-label": "Log", onclick: talk }, art(ICON.talk)),
       h("button", { class: "icon-btn", id: "b-rules", "aria-label": "Rules", onclick: showRules }, art(ICON.rules)),
       h("button", { class: "icon-btn", id: "b-menu", "aria-label": "Menu", onclick: menu }, art(ICON.menu))),
-    h("div", { class: "felt", id: "felt" }, h("div", { id: "seats", class: "seats" }), h("div", { class: "centre", id: "centre" }), h("div", { class: "mine", id: "mine" })),
+    h("div", { class: "felt", id: "felt" }, h("div", { id: "seats", class: "seats" }), h("div", { class: "centre", id: "centre" }), h("div", { class: "mine", id: "mine" }), lookButton(h("button", { class: "look", id: "look" }, h("span")))),
     h("aside", { class: "side" + (SOLO ? " quiet" : "") }, h("section", { class: "panel" }, h("h2", null, "What happened"), h("div", { class: "scroll", id: "log" })),
       !SOLO && h("section", { class: "panel", id: "side-chat" })),
     h("section", { class: "controls", id: "controls", "aria-label": "Your move" })));
@@ -516,12 +545,15 @@ function drawGame() {
 
   const pushing = g.can_push && !open;
   const color = member(S.you)?.color;
-  paint($("#mine"), [mine?.dice, pushing, [...C.show], g.wild, g.phase, g.outcome, color, mine?.shield], () => mine && [
-    portrait(color),
+  const covered = !open && !C.look, tilt = (i, who) => ((Math.imul(i + 1, 7919) ^ Math.imul(who + g.round * 31, 104729)) >>> 3) % 50 - 25 + "deg";
+  paint($("#mine"), [mine?.dice, pushing, [...C.show], g.wild, g.phase, g.outcome, color, mine?.shield, C.look], () => mine && [
+    open || !mine.dice.length ? portrait(color) : lookButton(h("button", { class: "lift", id: "lift", ...pressed(C.look), "aria-label": C.look ? "Cover your dice" : "Look at your dice" }, portrait(color))),
+    covered && mine.dice.some((d) => !d.shown) ? h("div", { class: "dice" }, mine.dice.filter((d) => d.shown).map((d, i) => die(d.face, { wild: g.wild, cls: "shown", i })), h("span", { class: "soft" }, "Press your cup to look")) :
     h("div", { class: "dice" + (mine.dice.length > 5 ? " lots" : "") }, mine.dice.length ? mine.dice.map((d, i) => {
       const cls = (open ? (counts(d.face, g.outcome.bid, g.wild) ? "hit" : "miss") : fx.roll ? "roll" : "") + (d.shown ? " shown" : "");
-      if (!pushing || d.shown) return die(d.face, { wild: g.wild, cls, i });
-      return die(d.face, { wild: g.wild, cls, i, tag: "button", id: "my" + i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)),
+      const turned = { vars: { i, tilt: tilt(i, S.you) } };
+      if (!pushing || d.shown) return die(d.face, { wild: g.wild, cls, i, ...turned });
+      return die(d.face, { wild: g.wild, cls, i, ...turned, tag: "button", id: "my" + i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)),
         onclick: () => pickDie(i) });
     }) : h("span", { class: "soft" }, "You're out of dice"))]);
 
@@ -535,6 +567,7 @@ function drawTable(g, mine, open, bid, others) {
   drawControls(g, mine, open);
   fitTable($("#felt"));
   const status = Object.fromEntries(S.members.map((m) => [m.id, [m.connected, m.color]]));
+  $("#seats").classList.toggle("count", open);
   paint($("#seats"), [others, g.turn, g.bids, g.phase, g.outcome, g.peeks, status], () => others.map((p) => {
     const last = g.bids.findLast((b) => b.by === p.id), shout = g.outcome?.caller === p.id, peeks = g.peeks.filter((k) => k.target === p.id);
     const change = g.outcome?.changes.find((c) => c.id === p.id);
@@ -553,10 +586,14 @@ function drawTable(g, mine, open, bid, others) {
   }));
   paint($("#centre"), [g.bids, g.phase, g.outcome, g.winner, g.turn, g.wild, g.wild_broken, g.twist, g.clockwise, g.stake, g.odds, g.last_stand], () => centre(g, bid, open));
   const pushing = g.can_push && !open;
-  paint($("#mine"), [mine?.dice, pushing, [...C.show]], () => mine && mine.dice.map((d, i) => pushing && !d.shown
+  const look = $("#look");
+  look.hidden = open || !mine?.dice.length;
+  look.firstChild.textContent = C.look ? "Cover your dice" : "Press to look";
+  look.setAttribute("aria-pressed", C.look);
+  paint($("#mine"), [mine?.dice, pushing, [...C.show], C.look, open], () => mine && (C.look || open) && mine.dice.map((d, i) => pushing && !d.shown
     ? h("button", { class: "touch", id: "my" + i, "data-i": i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)), onclick: () => pickDie(i) })
     : h("span", { class: "sr" }, d.face ? `Your die: ${FACES[d.face - 1]}` : "Your hidden die")));
-  stage.show({ g, me: S.you, picked: C.show, fx, colors: Object.fromEntries(S.members.map((m) => [m.id, m.color])) });
+  stage.show({ g, me: S.you, picked: C.show, fx, look: C.look, most: Math.max(S.rules.starting_dice, ...g.players.map((p) => p.dice.length)), colors: Object.fromEntries(S.members.map((m) => [m.id, m.color])) });
   drawLog($("#log"));
   if (!SOLO) drawChat($("#side-chat"));
 }
@@ -603,7 +640,7 @@ function drawControls(g, mine, open) {
   const my = g.turn === S.you && !open, waiting = member(S.you)?.ready;
   const el = $("#controls");
   el.classList.toggle("lean", !(S.rules.cards || S.rules.underdog)); // steady height, so the table doesn't jump
-  paint(el, [open, my, g.min_bids, g.cards, g.used_card, g.can_pass, g.can_call, g.can_spot, C.qty, C.face, C.show.size, g.turn, g.phase, waiting, S.host, mine?.count, S.paused, g.total, g.wild], () => {
+  paint(el, [open, my, g.min_bids, g.cards, g.used_card, g.can_pass, g.can_call, g.can_spot, C.qty, C.face, C.show.size, C.look, g.turn, g.phase, waiting, S.host, mine?.count, S.paused, g.total, g.wild], () => {
     const timer = [h("div", { class: "timer", id: "timer" }, h("i")), open && in3d() && centre(g, null, true, "story")];
     if (g.phase === "over") return [timer, h("p", { class: "status" }, g.winner === S.you ? "The table is yours." : "Good game."),
       S.host ? [h("button", { class: "btn gold big", id: "again", onclick: () => send({ type: "start" }) }, "Play again"),
@@ -621,7 +658,7 @@ function drawControls(g, mine, open) {
     const status = !my ? `${nameOf(g.turn)} ${member(g.turn)?.connected === false ? "is away. A bot will step in soon." : "is thinking…"}`
       : C.show.size ? `Show ${plural(C.show.size, "die", "dice")} and reroll the rest`
       : g.bids.at(-1)?.by === S.you ? "Your bid came back. You have to raise it."
-      : g.can_push ? "Your turn. Tap any dice you want to show." : "Your turn";
+      : g.can_push && C.look ? "Your turn. Tap any dice you want to show." : g.can_push && !mine.dice.every((d) => d.face == null) ? "Your turn. Lift your cup to show dice." : "Your turn";
     return [timer, h("p", { class: "status" + (my ? "" : " soft") }, status),
       g.cards.length > 0 && h("div", { class: "hand" }, g.cards.map((c, i) => h("button", { class: "trick", id: "card" + i,
         disabled: !my || g.used_card || (c === "pass" && !g.can_pass), onclick: () => cardDialog(c) }, art(ICON[c]), CARDS[c][0]))),
@@ -744,7 +781,8 @@ function cardDialog(card) {
 addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || dialog.open || /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || !S?.game) return;
   const click = (id) => { const b = document.getElementById(id); if (b && !b.disabled) { b.click(); e.preventDefault(); } };
-  if (/^[1-6]$/.test(e.key)) click("face" + e.key);
+  if (e.key === " " && e.target.tagName !== "BUTTON") { lookAt(!C.look); e.preventDefault(); }
+  else if (/^[1-6]$/.test(e.key)) click("face" + e.key);
   else if (e.key === "ArrowUp" || e.key === "ArrowRight") click("more");
   else if (e.key === "ArrowDown" || e.key === "ArrowLeft") click("less");
   else if (e.key === "Enter" && e.target.tagName !== "BUTTON") click($("#ready") ? "ready" : "bid");
