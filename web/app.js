@@ -590,6 +590,7 @@ function drawTable(g, mine, open, bid, others) {
   look.hidden = open || !mine?.dice.length;
   look.firstChild.textContent = C.look ? "Cover your dice" : "Press to look";
   look.setAttribute("aria-pressed", C.look);
+  $("#centre").classList.toggle("plate", C.look && !open); // your tipped cup is behind the bid now
   paint($("#mine"), [mine?.dice, pushing, [...C.show], C.look, open], () => mine && (C.look || open) && mine.dice.map((d, i) => pushing && !d.shown
     ? h("button", { class: "touch", id: "my" + i, "data-i": i, "aria-label": `Show ${d.face ? FACES[d.face - 1] : "hidden die"}`, ...pressed(C.show.has(i)), onclick: () => pickDie(i) })
     : h("span", { class: "sr" }, d.face ? `Your die: ${FACES[d.face - 1]}` : "Your hidden die")));

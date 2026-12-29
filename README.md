@@ -2,7 +2,7 @@
 
 Liar's dice for 2–6 players in the browser, with bots and a lot of house rules. One person runs a small program; everyone else opens a link on a phone or computer. Nobody else installs anything.
 
-The table is 3D: green velvet, a wooden rail, leather cups and bone dice, drawn with three.js. Your dice stay under your cup: press it (or Space) to lift it, press again to cover them, or hold for a quick look. It adapts to phones and desktops, draws only while something is moving, and lowers its own resolution on slow machines. Devices without WebGL get a flat table instead, and anyone can switch to it under Menu > Use simple graphics.
+The table is 3D: green velvet, a wooden rail, leather cups and bone dice, drawn with three.js. Your dice stay under your cup: press it (or Space) to tip it up and peek underneath, press again to cover them, or hold for a quick look. A card shields them while you peek. It adapts to phones and desktops, draws only while something is moving, and lowers its own resolution on slow machines. Devices without WebGL get a flat table instead, and anyone can switch to it under Menu > Use simple graphics.
 
 ## Hosting
 

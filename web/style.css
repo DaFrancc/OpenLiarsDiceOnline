@@ -327,6 +327,10 @@ dialog h3 { font-size: 18px; margin-top: 8px; }
 [data-gl] .felt { display: block; position: relative; margin: 0; background: none; border: 0; box-shadow: none; border-radius: 0; min-height: 0; overflow: hidden; }
 [data-gl] .felt > * { position: absolute; inset: 0; padding: 0; background: none; border: 0; display: block; }
 [data-gl] .felt > .centre { inset: 0 auto auto 0; width: max-content; height: auto; max-width: min(56%, 420px); display: grid; padding: 0; pointer-events: none; text-shadow: 0 1px 3px #000c, 0 0 18px #000a; will-change: transform; }
+[data-gl] .felt > .centre.plate { background: #15110cd9; border-radius: 14px; padding: 7px 16px 9px; gap: 3px; text-shadow: none; box-shadow: 0 2px 10px #0008; }
+[data-gl] .centre.plate .facts, [data-gl] .centre.plate .facts ~ p { display: none; }
+[data-gl] .centre.plate .bid { font-size: 34px; --die: 34px; gap: 9px; }
+[data-gl][data-layout] .centre.plate h2 { font-size: 17px; }
 [data-gl] .centre .bid .die { filter: drop-shadow(0 4px 6px #0009); }
 [data-gl] .centre .twist { text-shadow: none; font-size: 14px; }
 [data-gl] .centre h2 { font-size: 26px; }
